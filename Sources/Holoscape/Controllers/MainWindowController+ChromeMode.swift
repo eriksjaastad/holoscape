@@ -639,6 +639,7 @@ extension MainWindowController {
 
     private func completeWindowReconstruction(_ newWindow: NSWindow, replacing oldWindow: NSWindow) {
         let wasKey = oldWindow.isKeyWindow
+        newWindow.alphaValue = oldWindow.alphaValue
         oldWindow.animationBehavior = .none
         newWindow.animationBehavior = .none
 

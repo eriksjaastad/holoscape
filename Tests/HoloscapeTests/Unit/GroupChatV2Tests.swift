@@ -720,6 +720,67 @@ final class GroupChatV2Tests: XCTestCase {
         let unclosedFont = try XCTUnwrap(unclosed.attribute(.font, at: unclosedRange.location, effectiveRange: nil) as? NSFont)
         XCTAssertFalse(unclosedFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
     }
+
+    @MainActor
+    func testSolarizedLightKeepsReadableContrastOnDarkChatTurnsForExistingAndNewMessages() async throws {
+        let session = makeStubbedSession()
+        defer { session.invalidateAndCancel() }
+
+        let firstPayload = """
+        {"messages":[{"sender":"claude","body":"Existing turn body","ts":"2026-09-30T23:00:00.000Z"}]}
+        """
+        let secondPayload = """
+        {"messages":[
+            {"sender":"claude","body":"Existing turn body","ts":"2026-09-30T23:00:00.000Z"},
+            {"sender":"claude","body":"New turn body","ts":"2026-09-30T23:01:00.000Z"}
+        ]}
+        """
+        let firstPoll = expectation(description: "first poll")
+        GroupChatURLProtocolStub.setHandler { request in
+            firstPoll.fulfill()
+            return Self.httpResponse(for: request, statusCode: 200, body: firstPayload)
+        }
+
+        let controller = GroupChatChannelController(
+            id: UUID(),
+            apiURL: "https://chat.example.com",
+            apiKey: "key",
+            label: "Chat",
+            instanceNumber: nil,
+            session: session
+        )
+        defer { controller.deactivate() }
+        controller.activate()
+        await fulfillment(of: [firstPoll], timeout: 1)
+        try await waitForLine(containing: "Existing turn body", in: controller)
+
+        let solarizedLightTheme = try XCTUnwrap(ColorTheme.named("Solarized Light"))
+        let solarizedLight = solarizedLightTheme.apply(to: AppearanceConfig.default, overrides: nil)
+        controller.applyAppearance(solarizedLight)
+
+        let secondPoll = expectation(description: "second poll")
+        GroupChatURLProtocolStub.setHandler { request in
+            secondPoll.fulfill()
+            return Self.httpResponse(for: request, statusCode: 200, body: secondPayload)
+        }
+        controller.activate()
+        await fulfillment(of: [secondPoll], timeout: 1)
+        try await waitForLine(containing: "New turn body", in: controller)
+
+        let scrollView = try XCTUnwrap(controller.contentView as? NSScrollView)
+        let textView = try XCTUnwrap(scrollView.documentView as? NSTextView)
+        let storage = try XCTUnwrap(textView.textStorage)
+        let fullString = storage.string as NSString
+
+        for snippet in ["Existing turn body", "New turn body"] {
+            let range = fullString.range(of: snippet)
+            XCTAssertNotEqual(range.location, NSNotFound)
+            let fg = try XCTUnwrap(storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor)
+            let bg = try XCTUnwrap(storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) as? NSColor)
+            let resolved = TextChannelSkinApplier.readableBodyForeground(preferred: fg, against: bg, fallback: .clear)
+            XCTAssertEqual(resolved, fg, "\(snippet) must keep >= 4.5:1 WCAG contrast on dark turn fill")
+        }
+    }
 }
 
 private final class LockedCounter: @unchecked Sendable {

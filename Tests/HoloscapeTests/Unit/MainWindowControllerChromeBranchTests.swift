@@ -1033,6 +1033,43 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertTrue(controller.splitPaneManagerForTesting.isDescendant(of: stackedScreen.contentView))
     }
 
+    func testSkinSwitchViaSettingsPreservesWindowAlphaInBothDirections() throws {
+        let controller = try makeController()
+        let configDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("AlphaBridgeConfig-\(UUID().uuidString)")
+        let configService = ConfigService(configDir: configDir)
+        var config = HoloscapeConfig.default
+        config.appearance.transparency = 0.62
+        configService.save(config)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: configDir)
+        }
+
+        AppDelegate.applyWindowChromeAppearance(config.appearance, to: controller.window)
+        XCTAssertEqual(controller.window.alphaValue, 0.62, accuracy: 0.01)
+
+        let settingsController = AppearanceSettingsWindowController(
+            config: config.appearance,
+            configService: configService,
+            skinEngine: controller.skinEngine
+        )
+        let delegateProxy = SettingsWindowControllerBridge(mainController: controller)
+        settingsController.settingsDelegate = delegateProxy
+        addTeardownBlock {
+            settingsController.window?.close()
+        }
+
+        settingsController._applySelectedSkinForTesting(named: "OrbitalHUD")
+        drainMainQueue()
+        XCTAssertTrue(controller.window is ShapedBorderlessWindow)
+        XCTAssertEqual(controller.window.alphaValue, 0.62, accuracy: 0.01)
+
+        settingsController._applySelectedSkinForTesting(named: "Default")
+        drainMainQueue()
+        XCTAssertFalse(controller.window is ShapedBorderlessWindow)
+        XCTAssertEqual(controller.window.alphaValue, 0.62, accuracy: 0.01)
+    }
+
     // MARK: - Fixture
 
     private func makeIsolatedSkinsRoot() throws -> URL {
@@ -1197,4 +1234,24 @@ private final class DenyCloseWindowDelegateSpy: NSObject, NSWindowDelegate {
         called = true
         return false
     }
+}
+
+@MainActor
+private final class SettingsWindowControllerBridge: AppearanceSettingsDelegate {
+    private unowned let mainController: MainWindowController
+
+    init(mainController: MainWindowController) {
+        self.mainController = mainController
+    }
+
+    func appearanceSettingsDidChange(_ settings: AppearanceConfig) {
+        mainController.applyAppearance(settings)
+        AppDelegate.applyWindowChromeAppearance(settings, to: mainController.window)
+    }
+
+    func appearanceSettingsDidSelectSkin(_ name: String) {
+        mainController.reloadSkin(named: name)
+    }
+
+    func appearanceSettingsDidRequestScrollbackStorage() {}
 }

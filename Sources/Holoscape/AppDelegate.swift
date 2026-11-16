@@ -92,10 +92,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
 
 
         // MainWindowController.init already loaded any persisted skin and applied
-        // window surfaces + resolved appearance; only window transparency remains.
+        // window surfaces; sync non-chrome configured background + window alpha.
         if let window = windowController?.window,
            let launchAppearance = windowController?.resolvedAppearanceForLaunch {
-            window.alphaValue = CGFloat(launchAppearance.transparency)
+            Self.applyWindowChromeAppearance(launchAppearance, to: window)
         }
 
         previousLaunchTimestamp = config.lastLaunchTimestamp
@@ -662,6 +662,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
     private func applyAppearance(_ appearance: AppearanceConfig) {
         windowController?.applyAppearance(appearance)
         guard let window = windowController?.window else { return }
+        Self.applyWindowChromeAppearance(appearance, to: window)
+    }
+
+    /// Synchronizes configured window background (for standard non-chrome windows)
+    /// and window opacity onto `window` without altering `ShapedBorderlessWindow`'s `.clear` backing.
+    static func applyWindowChromeAppearance(_ appearance: AppearanceConfig, to window: NSWindow) {
         // ShapedBorderlessWindow is the chrome-mode window type.
         // Its backgroundColor must stay .clear so NSNextStepFrame's
         // backing layer stays transparent — see applyWindowSurfaces

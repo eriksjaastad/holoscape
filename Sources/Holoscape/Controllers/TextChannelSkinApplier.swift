@@ -229,6 +229,38 @@ enum TextChannelSkinApplier {
         return AppliedStyle(font: resolvedFont, textColor: resolvedTextColor, hasCustomTextColor: hasCustomTextColor)
     }
 
+    /// Resolves a readable foreground color over a chat card background, keeping
+    /// `preferred` only when it achieves WCAG AA contrast (`>= 4.5:1`) against
+    /// the card's opaque fill and otherwise falling back to `fallback`.
+    static func readableBodyForeground(
+        preferred: NSColor?,
+        against background: NSColor,
+        fallback: NSColor
+    ) -> NSColor {
+        guard let preferred else { return fallback }
+        let opaqueBackground = background.withAlphaComponent(1.0)
+        return contrastRatio(between: preferred, and: opaqueBackground) >= 4.5 ? preferred : fallback
+    }
+
+    private static func relativeLuminance(of color: NSColor) -> CGFloat {
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        func linear(_ component: CGFloat) -> CGFloat {
+            let c = min(max(component, 0), 1)
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(srgb.redComponent)
+            + 0.7152 * linear(srgb.greenComponent)
+            + 0.0722 * linear(srgb.blueComponent)
+    }
+
+    private static func contrastRatio(between first: NSColor, and second: NSColor) -> CGFloat {
+        let l1 = relativeLuminance(of: first)
+        let l2 = relativeLuminance(of: second)
+        let lighter = max(l1, l2)
+        let darker = min(l1, l2)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
     private static func hasTaggedTranscriptRoles(in storage: NSTextStorage) -> Bool {
         var found = false
         let fullRange = NSRange(location: 0, length: storage.length)
@@ -249,12 +281,13 @@ enum TextChannelSkinApplier {
     ) {
         let fullRange = NSRange(location: 0, length: storage.length)
         let chatFonts = DerivedChatFonts(baseBodyFont: bodyFont)
+        let readableLightFallback = NSColor(calibratedWhite: 0.94, alpha: 1.0)
         storage.beginEditing()
         defer { storage.endEditing() }
 
         applyBackgroundAlpha(backgroundAlpha, to: storage)
-        storage.enumerateAttribute(transcriptRoleKey, in: fullRange, options: []) { value, range, _ in
-            guard let raw = value as? String,
+        storage.enumerateAttributes(in: fullRange, options: []) { attributes, range, _ in
+            guard let raw = attributes[transcriptRoleKey] as? String,
                   let role = TranscriptRunRole(rawValue: raw) else {
                 storage.addAttributes([.font: bodyFont, .foregroundColor: bodyTextColor], range: range)
                 return
@@ -263,7 +296,13 @@ enum TextChannelSkinApplier {
             case .header, .codeLanguage:
                 storage.addAttribute(.font, value: chatFonts.header, range: range)
             case .body:
-                storage.addAttributes([.font: chatFonts.body, .foregroundColor: bodyTextColor], range: range)
+                let runBg = attributes[.backgroundColor] as? NSColor ?? defaultBackgroundColor
+                let resolvedBodyFg = readableBodyForeground(
+                    preferred: bodyTextColor,
+                    against: runBg,
+                    fallback: readableLightFallback
+                )
+                storage.addAttributes([.font: chatFonts.body, .foregroundColor: resolvedBodyFg], range: range)
             case .inlineCode, .codeBlock:
                 storage.addAttribute(.font, value: chatFonts.code, range: range)
             }

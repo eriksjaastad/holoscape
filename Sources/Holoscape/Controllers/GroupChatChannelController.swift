@@ -601,7 +601,11 @@ class GroupChatChannelController: NSObject, ChannelController {
         let bodyFont = fonts.body
         let headerFont = fonts.header
         let codeFont = fonts.code
-        let bodyForeground = bodyTextColorOverride ?? role.textColor
+        let bodyForeground = TextChannelSkinApplier.readableBodyForeground(
+            preferred: bodyTextColorOverride,
+            against: role.backgroundColor,
+            fallback: role.textColor
+        )
         let roleKey = TextChannelSkinApplier.transcriptRoleKey
 
         let message = NSMutableAttributedString()

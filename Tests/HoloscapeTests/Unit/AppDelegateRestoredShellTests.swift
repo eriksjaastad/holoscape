@@ -1802,4 +1802,41 @@ final class AppDelegateRestoredShellTests: XCTestCase {
             "A broker-backed survivor should still reattach; the prompt loop risk is launching a new process with /Volumes as cwd."
         )
     }
+
+    @MainActor
+    func testLaunchChromeAppearanceAppliesConfiguredBackgroundToStandardWindowButKeepsShapedWindowClear() throws {
+        _ = NSApplication.shared
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("AppDelegateLaunchAppearanceTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+
+        let configService = ConfigService(configDir: tempRoot)
+        var config = HoloscapeConfig.default
+        config.appearance.skinName = "Default"
+        config.appearance.backgroundColor = "#ff0000"
+        config.appearance.transparency = 0.75
+        configService.save(config)
+
+        let channelManager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: channelManager, configService: configService)
+        addTeardownBlock {
+            controller.window.close()
+            controller.skinEngine.stopWatching()
+            try? FileManager.default.removeItem(at: tempRoot)
+        }
+
+        AppDelegate.applyWindowChromeAppearance(controller.resolvedAppearanceForLaunch, to: controller.window)
+        let expected = try XCTUnwrap(NSColor(hex: "#ff0000")?.usingColorSpace(.sRGB))
+        let actual = try XCTUnwrap(controller.window.backgroundColor.usingColorSpace(.sRGB))
+        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.01)
+        XCTAssertEqual(controller.window.alphaValue, 0.75, accuracy: 0.01)
+
+        controller.reloadSkin(named: "OrbitalHUD")
+        XCTAssertTrue(controller.window is ShapedBorderlessWindow)
+        AppDelegate.applyWindowChromeAppearance(controller.resolvedAppearanceForLaunch, to: controller.window)
+        XCTAssertEqual(controller.window.backgroundColor, .clear)
+        XCTAssertEqual(controller.window.alphaValue, 0.75, accuracy: 0.01)
+    }
 }
