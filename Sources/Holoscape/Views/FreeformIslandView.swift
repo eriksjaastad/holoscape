@@ -204,40 +204,56 @@ final class FreeformIslandView: NSView {
 
         // Intersect the island's clip path with the window's binary window-pixel
         // mask so behind-window vibrancy never blurs desktop cutouts.
-        let clipPath = Self.buildLocalClipPath(for: descriptor)
-        let image = NSImage(size: size, flipped: true) { drawRect in
+        effect.maskImage = Self.makeBackdropMaskImage(
+            size: size,
+            descriptor: descriptor,
+            sampler: windowAlphaSampler
+        )
+        lastBackdropMaskSize = size
+    }
+
+    private static func makeBackdropMaskImage(
+        size: CGSize,
+        descriptor: IslandDescriptor,
+        sampler: AlphaHitSampler?
+    ) -> NSImage {
+        let clipPath = buildLocalClipPath(for: descriptor)
+        let subMask: CGImage?
+        if let sampler {
+            let logical = sampler.logicalSize
+            let scaleX = CGFloat(sampler.pixelWidth) / max(logical.width, 1)
+            let scaleY = CGFloat(sampler.pixelHeight) / max(logical.height, 1)
+            let cropPx = CGRect(
+                x: descriptor.rect.x * scaleX,
+                y: descriptor.rect.y * scaleY,
+                width: descriptor.rect.width * scaleX,
+                height: descriptor.rect.height * scaleY
+            )
+            subMask = sampler.makeWindowMaskImage(croppingTo: cropPx)
+        } else {
+            subMask = nil
+        }
+
+        return NSImage(size: size, flipped: true) { drawRect in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.clear(drawRect)
             if let clipPath {
                 ctx.addPath(clipPath)
                 ctx.clip(using: .evenOdd)
             }
-            if let sampler = self.windowAlphaSampler {
-                let logical = sampler.logicalSize
-                let scaleX = CGFloat(sampler.pixelWidth) / max(logical.width, 1)
-                let scaleY = CGFloat(sampler.pixelHeight) / max(logical.height, 1)
-                let cropPx = CGRect(
-                    x: self.descriptor.rect.x * scaleX,
-                    y: self.descriptor.rect.y * scaleY,
-                    width: self.descriptor.rect.width * scaleX,
-                    height: self.descriptor.rect.height * scaleY
-                )
-                if let subMask = sampler.makeWindowMaskImage(croppingTo: cropPx) {
-                    ctx.saveGState()
-                    // CGContext.draw flips into bottom-left coordinates inside a flipped NSImage.
-                    ctx.translateBy(x: 0, y: drawRect.height)
-                    ctx.scaleBy(x: 1, y: -1)
-                    ctx.draw(subMask, in: drawRect)
-                    ctx.restoreGState()
-                    return true
-                }
+            if let subMask {
+                ctx.saveGState()
+                // CGContext.draw flips into bottom-left coordinates inside a flipped NSImage.
+                ctx.translateBy(x: 0, y: drawRect.height)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(subMask, in: drawRect)
+                ctx.restoreGState()
+                return true
             }
             ctx.setFillColor(NSColor.white.cgColor)
             ctx.fill(drawRect)
             return true
         }
-        effect.maskImage = image
-        lastBackdropMaskSize = size
     }
 
     internal var backdropBlurViewForTesting: NSVisualEffectView? { backdropBlurView }

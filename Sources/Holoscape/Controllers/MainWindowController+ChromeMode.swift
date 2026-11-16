@@ -592,6 +592,7 @@ extension MainWindowController {
         teardownFreeformIslands(restoreStandardLayout: restoreStandardLayout)
         currentChromeHostView?.setDensityMode(.off)
         chromeAnimationClock.stop()
+        acceptedChromeAnimations.removeAll()
         currentChromeHostView?.removeFromSuperview()
         currentChromeHostView = nil
         currentChromeInteriorView?.removeFromSuperview()
@@ -689,33 +690,24 @@ extension MainWindowController {
     }
 
     /// Install only animation descriptors accepted by the load-time
-    /// validator. Invalid descriptors are represented in the banner via
-    /// `LoadedSkin.validationBannerReason`; the renderer path should never
-    /// see them.
+    /// validator. Invalid descriptors are retained neither in
+    /// `acceptedChromeAnimations` nor in `ChromeHostView`, so density mode
+    /// transitions never resurrect rejected layers.
     func installValidatedChromeAnimations(from loaded: LoadedSkin, into host: ChromeHostView) {
+        chromeDensityMode = densityModeManager.mode
         guard let animations = loaded.chrome?.animations, !animations.isEmpty else {
+            acceptedChromeAnimations = []
             chromeAnimationClock.stop()
             return
         }
         let disabled = loaded.chromeValidation?.disabledAnimationIDs ?? []
         let accepted = animations.filter { !disabled.contains($0.id) }
+        acceptedChromeAnimations = accepted
         guard !accepted.isEmpty else {
             chromeAnimationClock.stop()
             return
         }
-        host.installAnimatedLayers(accepted)
-        switch densityModeManager.mode {
-        case .off:
-            host.setDensityMode(.off)
-        case .minimal:
-            chromeAnimationClock.start()
-            host.setDensityMode(.minimal)
-        case .full:
-            chromeAnimationClock.start()
-        }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            host.freezeForReduceMotion()
-        }
+        reconcileChromeAnimationState()
     }
 
     /// Install `ChromeDebugOverlay` into `ChromeHostView` when
@@ -776,20 +768,52 @@ extension MainWindowController {
 
     // MARK: - Accessibility hooks
 
-    /// Density mode change notification target. Plumbs changes to
-    /// `ChromeHostView.setDensityMode` so animated layers honor Off /
-    /// Minimal / Full.
+    /// Density mode change notification target. Updates `chromeDensityMode`
+    /// and reconciles animated layers against both density mode and Reduce Motion.
     func updateDensityModeOnChrome(_ mode: DensityModeManager.Mode) {
-        currentChromeHostView?.setDensityMode(mode)
+        chromeDensityMode = mode
+        reconcileChromeAnimationState()
     }
 
-    /// Accessibility Reduce Motion change hook. Freezes/resumes the
-    /// animation clock when the system setting changes.
+    /// Accessibility Reduce Motion change hook. Reconciles animated layers
+    /// against both Reduce Motion and the active density mode so unrelated
+    /// display changes never unpause `.minimal` or reactivate `.off`.
     func handleReduceMotionChange() {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            currentChromeHostView?.freezeForReduceMotion()
-        } else {
-            currentChromeHostView?.resumeFromReduceMotion()
+        reconcileChromeAnimationState()
+    }
+
+    /// Reconciles `currentChromeHostView` renderers and `chromeAnimationClock`
+    /// with `chromeDensityMode` and `isReduceMotionEnabled()`, restoring from
+    /// validated `acceptedChromeAnimations` whenever layers were torn down.
+    func reconcileChromeAnimationState() {
+        guard let host = currentChromeHostView else {
+            chromeAnimationClock.stop()
+            return
+        }
+        switch chromeDensityMode {
+        case .off:
+            host.setDensityMode(.off)
+        case .minimal:
+            if host.renderers.isEmpty, !acceptedChromeAnimations.isEmpty {
+                host.installAnimatedLayers(acceptedChromeAnimations)
+            }
+            host.setDensityMode(.minimal)
+            if isReduceMotionEnabled() {
+                host.freezeForReduceMotion()
+            }
+        case .full:
+            guard !acceptedChromeAnimations.isEmpty else {
+                chromeAnimationClock.stop()
+                return
+            }
+            if host.renderers.isEmpty {
+                host.installAnimatedLayers(acceptedChromeAnimations)
+            }
+            if isReduceMotionEnabled() {
+                host.freezeForReduceMotion()
+            } else {
+                host.setDensityMode(.full)
+            }
         }
     }
 }

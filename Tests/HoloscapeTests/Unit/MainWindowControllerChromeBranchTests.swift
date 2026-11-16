@@ -479,6 +479,113 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         controller.handleReduceMotionChange()
     }
 
+    func testChromeAnimationDensityAndReduceMotionPreserveValidationAndPausedStates() throws {
+        let controller = try makeController()
+        let contentView = try XCTUnwrap(controller.window.contentView)
+        var reduceMotion = false
+        controller.isReduceMotionEnabled = { reduceMotion }
+
+        let validLayer = ChromeAnimationLayer(
+            id: "valid-sparks",
+            kind: .particle,
+            rect: SkinRect(x: 0, y: 0, width: 100, height: 100),
+            z: 1,
+            params: ChromeAnimationLayer.Params(
+                particle: ParticleParams(
+                    birthRate: 8, lifetime: 2,
+                    velocity: 20, emissionAngle: 0, emissionRange: 0,
+                    color: "#ffffff", scale: 0.5,
+                    image: nil
+                )
+            )
+        )
+        let rejectedLayer = ChromeAnimationLayer(
+            id: "rejected-bad-z",
+            kind: .particle,
+            rect: SkinRect(x: 0, y: 0, width: 100, height: 100),
+            z: 0,
+            params: ChromeAnimationLayer.Params(
+                particle: ParticleParams(
+                    birthRate: 8, lifetime: 2,
+                    velocity: 20, emissionAngle: 0, emissionRange: 0,
+                    color: "#ff0000", scale: 0.5,
+                    image: nil
+                )
+            )
+        )
+        let chrome = ChromeDescriptor(
+            mode: .baked,
+            image: "chrome.png",
+            width: 1000,
+            height: 700,
+            interiorRect: SkinRect(x: 16, y: 40, width: 968, height: 644),
+            animations: [validLayer, rejectedLayer]
+        )
+        let loaded = LoadedSkin(
+            name: "ChromeAnimValidationTest",
+            surfaces: nil,
+            fonts: SkinFontBundle(fonts: [:], registeredURLs: []),
+            images: [:],
+            ninepatches: [:],
+            skinDir: nil,
+            windowShape: nil,
+            validationBannerReason: nil,
+            dragRegions: [],
+            chrome: chrome,
+            baseImage: makeRGBAImage(widthPx: 64, heightPx: 64),
+            chromeSHA: "test-sha",
+            chromeValidation: ChromeValidationResult(
+                valid: true,
+                warningReason: nil,
+                disabledAnimationIDs: ["rejected-bad-z"],
+                polygonAlphaDeltaPixels: 0
+            ),
+            layout: nil,
+            manifest: nil
+        )
+
+        let host = controller.installChromeHostView(chrome: chrome, baseImage: loaded.baseImage!, in: contentView)
+        controller.installValidatedChromeAnimations(from: loaded, into: host)
+        XCTAssertEqual(host.renderers.map(\.id), ["valid-sparks"])
+        XCTAssertTrue(controller.chromeAnimationClock._testIsRunning)
+
+        // Off -> Minimal recreates only validated layers and keeps clock paused.
+        controller.updateDensityModeOnChrome(.off)
+        XCTAssertTrue(host.renderers.isEmpty)
+        controller.updateDensityModeOnChrome(.minimal)
+        XCTAssertEqual(host.renderers.map(\.id), ["valid-sparks"])
+        XCTAssertTrue(controller.chromeAnimationClock._testIsPaused)
+        XCTAssertFalse(controller.chromeAnimationClock._testIsRunning)
+
+        // Unrelated accessibility option broadcast must not unpause .minimal.
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+        drainMainQueue()
+        XCTAssertTrue(controller.chromeAnimationClock._testIsPaused)
+        XCTAssertFalse(controller.chromeAnimationClock._testIsRunning)
+
+        // Off -> Full with Reduce Motion enabled recreates only validated layers but stays frozen.
+        controller.updateDensityModeOnChrome(.off)
+        reduceMotion = true
+        controller.updateDensityModeOnChrome(.full)
+        XCTAssertEqual(host.renderers.map(\.id), ["valid-sparks"])
+        XCTAssertTrue(controller.chromeAnimationClock._testIsPaused)
+        XCTAssertFalse(controller.chromeAnimationClock._testIsRunning)
+
+        // Disabling Reduce Motion resumes .full with only validated layers.
+        reduceMotion = false
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+        drainMainQueue()
+        XCTAssertEqual(host.renderers.map(\.id), ["valid-sparks"])
+        XCTAssertTrue(controller.chromeAnimationClock._testIsRunning)
+        XCTAssertFalse(controller.chromeAnimationClock._testIsPaused)
+    }
+
     func testTearDownCAMaskClearsMaskAndSampler() {
         let content = ShapedContentView(frame: NSRect(x: 0, y: 0, width: 500, height: 500))
         content.wantsLayer = true

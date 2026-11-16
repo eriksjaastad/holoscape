@@ -105,9 +105,12 @@ class GroupChatChannelController: NSObject, ChannelController {
     weak var delegate: ChannelControllerDelegate?
 
     private var appearanceConfig: AppearanceConfig?
+    private var resolvedBodyFont: NSFont = TextChannelSkinApplier.defaultFont
+    private var resolvedTextColor: NSColor = TextChannelSkinApplier.defaultTextColor
+    private var customBodyTextColor: NSColor?
 
     var skinContext: SkinContext? {
-        didSet { TextChannelSkinApplier.apply(to: textView, skinContext: skinContext, appearance: appearanceConfig) }
+        didSet { applyTextPresentation() }
     }
 
     func applySkinContext(_ skinContext: SkinContext?) {
@@ -116,7 +119,7 @@ class GroupChatChannelController: NSObject, ChannelController {
 
     func applyAppearance(_ config: AppearanceConfig) {
         appearanceConfig = config
-        TextChannelSkinApplier.apply(to: textView, skinContext: skinContext, appearance: config)
+        applyTextPresentation()
     }
 
     /// Apply both skin context and appearance configuration in a single pass.
@@ -125,9 +128,20 @@ class GroupChatChannelController: NSObject, ChannelController {
         self.skinContext = skinContext
     }
 
+    private func applyTextPresentation() {
+        let applied = TextChannelSkinApplier.apply(
+            to: textView,
+            skinContext: skinContext,
+            appearance: appearanceConfig
+        )
+        resolvedBodyFont = applied.font
+        resolvedTextColor = applied.textColor
+        customBodyTextColor = applied.hasCustomTextColor ? applied.textColor : nil
+    }
+
     var backgroundColorForTesting: NSColor { textView.backgroundColor }
-    var textColorForTesting: NSColor? { textView.textColor }
-    var fontForTesting: NSFont? { textView.font }
+    var textColorForTesting: NSColor? { resolvedTextColor }
+    var fontForTesting: NSFont? { resolvedBodyFont }
     var transcriptStringForTesting: String { textView.string }
 
     private static let messageGroupingWindow: TimeInterval = 5 * 60
@@ -578,17 +592,17 @@ class GroupChatChannelController: NSObject, ChannelController {
         body: String,
         date: Date,
         font bodyFontOverride: NSFont? = nil,
-        includeHeader: Bool = true
+        includeHeader: Bool = true,
+        bodyTextColorOverride: NSColor? = nil
     ) -> NSAttributedString {
         let role = ChatTurnRole(sender: sender)
         let timeString = TextChannelSkinApplier.formatTime(date)
-        let bodyFont = bodyFontOverride ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let headerSize = max(9, bodyFont.pointSize - 2)
-        let headerFont = NSFont(name: bodyFont.fontName, size: headerSize)
-            ?? NSFont.monospacedSystemFont(ofSize: headerSize, weight: .semibold)
-        let codeFont = bodyFont.fontDescriptor.symbolicTraits.contains(.monoSpace)
-            ? bodyFont
-            : NSFont.monospacedSystemFont(ofSize: bodyFont.pointSize, weight: .regular)
+        let fonts = TextChannelSkinApplier.DerivedChatFonts(baseBodyFont: bodyFontOverride)
+        let bodyFont = fonts.body
+        let headerFont = fonts.header
+        let codeFont = fonts.code
+        let bodyForeground = bodyTextColorOverride ?? role.textColor
+        let roleKey = TextChannelSkinApplier.transcriptRoleKey
 
         let message = NSMutableAttributedString()
         let bodyParagraph = NSMutableParagraphStyle()
@@ -614,15 +628,17 @@ class GroupChatChannelController: NSObject, ChannelController {
                     .foregroundColor: role.accentColor,
                     .backgroundColor: role.backgroundColor,
                     .paragraphStyle: headerParagraph,
+                    roleKey: TextChannelSkinApplier.TranscriptRunRole.header.rawValue,
                 ]
             ))
             message.append(NSAttributedString(
                 string: "  ",
                 attributes: [
                     .font: bodyFont,
-                    .foregroundColor: role.textColor,
+                    .foregroundColor: bodyForeground,
                     .backgroundColor: role.backgroundColor,
                     .paragraphStyle: bodyParagraph,
+                    roleKey: TextChannelSkinApplier.TranscriptRunRole.body.rawValue,
                 ]
             ))
         } else {
@@ -636,6 +652,7 @@ class GroupChatChannelController: NSObject, ChannelController {
                     .foregroundColor: role.accentColor.withAlphaComponent(0.65),
                     .backgroundColor: role.backgroundColor,
                     .paragraphStyle: bodyParagraph,
+                    roleKey: TextChannelSkinApplier.TranscriptRunRole.header.rawValue,
                 ]
             ))
         }
@@ -655,9 +672,10 @@ class GroupChatChannelController: NSObject, ChannelController {
                     string: chunk,
                     attributes: [
                         .font: bodyFont,
-                        .foregroundColor: role.textColor,
+                        .foregroundColor: bodyForeground,
                         .backgroundColor: role.backgroundColor,
                         .paragraphStyle: bodyParagraph,
+                        roleKey: TextChannelSkinApplier.TranscriptRunRole.body.rawValue,
                     ]
                 ))
             case .inlineCode(let code):
@@ -668,6 +686,7 @@ class GroupChatChannelController: NSObject, ChannelController {
                         .foregroundColor: inlineCodeForeground,
                         .backgroundColor: inlineCodeBackground,
                         .paragraphStyle: bodyParagraph,
+                        roleKey: TextChannelSkinApplier.TranscriptRunRole.inlineCode.rawValue,
                     ]
                 ))
             case .codeBlock(let language, let code):
@@ -676,9 +695,10 @@ class GroupChatChannelController: NSObject, ChannelController {
                         string: "\n",
                         attributes: [
                             .font: bodyFont,
-                            .foregroundColor: role.textColor,
+                            .foregroundColor: bodyForeground,
                             .backgroundColor: role.backgroundColor,
                             .paragraphStyle: bodyParagraph,
+                            roleKey: TextChannelSkinApplier.TranscriptRunRole.body.rawValue,
                         ]
                     ))
                 }
@@ -690,6 +710,7 @@ class GroupChatChannelController: NSObject, ChannelController {
                             .foregroundColor: inlineCodeForeground.withAlphaComponent(0.70),
                             .backgroundColor: codeBlockBackground,
                             .paragraphStyle: codeBlockParagraph,
+                            roleKey: TextChannelSkinApplier.TranscriptRunRole.codeLanguage.rawValue,
                         ]
                     ))
                 }
@@ -700,6 +721,7 @@ class GroupChatChannelController: NSObject, ChannelController {
                         .foregroundColor: codeBlockForeground,
                         .backgroundColor: codeBlockBackground,
                         .paragraphStyle: codeBlockParagraph,
+                        roleKey: TextChannelSkinApplier.TranscriptRunRole.codeBlock.rawValue,
                     ]
                 ))
             }
@@ -708,9 +730,10 @@ class GroupChatChannelController: NSObject, ChannelController {
         if !message.mutableString.hasSuffix("\n") {
             let lastAttributes: [NSAttributedString.Key: Any] = [
                 .font: bodyFont,
-                .foregroundColor: role.textColor,
+                .foregroundColor: bodyForeground,
                 .backgroundColor: role.backgroundColor,
                 .paragraphStyle: bodyParagraph,
+                roleKey: TextChannelSkinApplier.TranscriptRunRole.body.rawValue,
             ]
             message.append(NSAttributedString(string: "\n", attributes: lastAttributes))
         }
@@ -730,8 +753,9 @@ class GroupChatChannelController: NSObject, ChannelController {
             sender: sender,
             body: body,
             date: date,
-            font: textView.font,
-            includeHeader: includeHeader
+            font: resolvedBodyFont,
+            includeHeader: includeHeader,
+            bodyTextColorOverride: customBodyTextColor
         ))
         TextChannelSkinApplier.applyBackgroundAlpha(textView.backgroundColor.alphaComponent, to: attributed)
         textView.textStorage?.append(attributed)

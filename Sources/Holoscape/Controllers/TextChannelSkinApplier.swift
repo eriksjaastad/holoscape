@@ -5,6 +5,44 @@ import AppKit
 /// `BridgeChannelController`).
 @MainActor
 enum TextChannelSkinApplier {
+    /// Semantic role attached to runs in structured transcripts (`GroupChatChannelController`)
+    /// so skin and appearance re-applications can update typography and base body foreground
+    /// without flattening header/body font ratios or sender/code colors.
+    enum TranscriptRunRole: String {
+        case header
+        case body
+        case inlineCode
+        case codeLanguage
+        case codeBlock
+    }
+
+    @MainActor
+    struct DerivedChatFonts {
+        let body: NSFont
+        let header: NSFont
+        let code: NSFont
+
+        init(baseBodyFont: NSFont?) {
+            let body = baseBodyFont ?? TextChannelSkinApplier.defaultFont
+            let headerSize = max(9, body.pointSize - 2)
+            let header = NSFont(name: body.fontName, size: headerSize)
+                ?? NSFont.monospacedSystemFont(ofSize: headerSize, weight: .semibold)
+            let code = body.fontDescriptor.symbolicTraits.contains(.monoSpace)
+                ? body
+                : NSFont.monospacedSystemFont(ofSize: body.pointSize, weight: .regular)
+            self.body = body
+            self.header = header
+            self.code = code
+        }
+    }
+
+    struct AppliedStyle {
+        let font: NSFont
+        let textColor: NSColor
+        let hasCustomTextColor: Bool
+    }
+
+    static let transcriptRoleKey = NSAttributedString.Key("HoloscapeTranscriptRunRole")
     static let defaultBackgroundColor = NSColor(hex: "#10151d")!
     static let defaultTextColor = NSColor(hex: "#e7f2f8")!
     static let defaultFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -90,12 +128,14 @@ enum TextChannelSkinApplier {
     }
 
     /// Applies `skinContext` and `appearance` background/text colors and font
-    /// to a text channel's `NSTextView`, keeping enclosing scroll views clear.
+    /// to a text channel's `NSTextView`, preserving structured role attributes
+    /// when present while cascading onto plain transcripts.
+    @discardableResult
     static func apply(
         to textView: NSTextView,
         skinContext: SkinContext?,
         appearance: AppearanceConfig? = nil
-    ) {
+    ) -> AppliedStyle {
         if let scrollView = textView.enclosingScrollView {
             clearScrollViewBackground(scrollView)
         }
@@ -144,25 +184,89 @@ enum TextChannelSkinApplier {
             resolvedBackground = defaultBackgroundColor
         }
 
-        textView.drawsBackground = true
-        textView.backgroundColor = resolvedBackground
-        textView.wantsLayer = true
-        textView.layer?.isOpaque = resolvedBackground.alphaComponent >= 1.0
-        if let storage = textView.textStorage, storage.length > 0 {
-            applyBackgroundAlpha(resolvedBackground.alphaComponent, to: storage)
-        }
-
+        let resolvedTextColor: NSColor
+        let hasCustomTextColor: Bool
         if surface.text.color != defaultSurface.text.color {
-            textView.textColor = surface.text.color
+            resolvedTextColor = surface.text.color
+            hasCustomTextColor = true
         } else if let fg = appearanceColors?.foreground {
-            textView.textColor = fg
+            resolvedTextColor = fg
+            hasCustomTextColor = true
         } else {
-            textView.textColor = surface.text.color
+            resolvedTextColor = surface.text.color
+            hasCustomTextColor = false
         }
 
         let appearanceFont = appearance.map {
             HoloscapeTerminalView.resolveMonospaceFont(family: $0.fontFamily, size: $0.fontSize)
         }
-        textView.font = skinContext?.resolvedFont(for: .windowBackground) ?? appearanceFont ?? defaultFont
+        let resolvedFont = skinContext?.resolvedFont(for: .windowBackground) ?? appearanceFont ?? defaultFont
+
+        textView.drawsBackground = true
+        textView.backgroundColor = resolvedBackground
+        textView.wantsLayer = true
+        textView.layer?.isOpaque = resolvedBackground.alphaComponent >= 1.0
+
+        if let storage = textView.textStorage, storage.length > 0 {
+            if hasTaggedTranscriptRoles(in: storage) {
+                // Avoid textView.font / textView.textColor setters here because AppKit
+                // rewrites attributes across all existing runs in textStorage.
+                textView.typingAttributes[.font] = resolvedFont
+                textView.typingAttributes[.foregroundColor] = resolvedTextColor
+                updateStructuredTranscript(
+                    in: storage,
+                    backgroundAlpha: resolvedBackground.alphaComponent,
+                    bodyFont: resolvedFont,
+                    bodyTextColor: resolvedTextColor
+                )
+                return AppliedStyle(font: resolvedFont, textColor: resolvedTextColor, hasCustomTextColor: hasCustomTextColor)
+            }
+            applyBackgroundAlpha(resolvedBackground.alphaComponent, to: storage)
+        }
+
+        textView.textColor = resolvedTextColor
+        textView.font = resolvedFont
+        return AppliedStyle(font: resolvedFont, textColor: resolvedTextColor, hasCustomTextColor: hasCustomTextColor)
+    }
+
+    private static func hasTaggedTranscriptRoles(in storage: NSTextStorage) -> Bool {
+        var found = false
+        let fullRange = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(transcriptRoleKey, in: fullRange, options: []) { value, _, stop in
+            if value != nil {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    private static func updateStructuredTranscript(
+        in storage: NSTextStorage,
+        backgroundAlpha: CGFloat,
+        bodyFont: NSFont,
+        bodyTextColor: NSColor
+    ) {
+        let fullRange = NSRange(location: 0, length: storage.length)
+        let chatFonts = DerivedChatFonts(baseBodyFont: bodyFont)
+        storage.beginEditing()
+        defer { storage.endEditing() }
+
+        applyBackgroundAlpha(backgroundAlpha, to: storage)
+        storage.enumerateAttribute(transcriptRoleKey, in: fullRange, options: []) { value, range, _ in
+            guard let raw = value as? String,
+                  let role = TranscriptRunRole(rawValue: raw) else {
+                storage.addAttributes([.font: bodyFont, .foregroundColor: bodyTextColor], range: range)
+                return
+            }
+            switch role {
+            case .header, .codeLanguage:
+                storage.addAttribute(.font, value: chatFonts.header, range: range)
+            case .body:
+                storage.addAttributes([.font: chatFonts.body, .foregroundColor: bodyTextColor], range: range)
+            case .inlineCode, .codeBlock:
+                storage.addAttribute(.font, value: chatFonts.code, range: range)
+            }
+        }
     }
 }

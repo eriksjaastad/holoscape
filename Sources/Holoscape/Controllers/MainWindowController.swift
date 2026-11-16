@@ -98,6 +98,11 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     var resolvedAppearanceForLaunch: AppearanceConfig { currentAppearance }
     weak var currentChromeHostView: ChromeHostView?
     weak var currentChromeInteriorView: InteriorView?
+    var acceptedChromeAnimations: [ChromeAnimationLayer] = []
+    var chromeDensityMode: DensityModeManager.Mode = .full
+    var isReduceMotionEnabled: () -> Bool = {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     var chromeWindowControlButtons: [NSWindow.ButtonType: NSButton] = [:]
     var chromeWindowControlHoverGroup: ChromeWindowControlHoverGroup?
     var chromeDragOverlays: [WindowDragOverlay] = []
@@ -966,6 +971,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         pendingReloadWorkItem = nil
         saveStateWorkItem?.cancel()
         saveStateWorkItem = nil
+        acceptedChromeAnimations.removeAll()
         chromeAnimationClock.stop()
         skinEngine.stopWatching()
         skinEngine.unregisterFonts(currentFontBundle)

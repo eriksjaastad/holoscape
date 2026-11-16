@@ -296,4 +296,42 @@ final class SurfaceTranslucencyTests: XCTestCase {
         XCTAssertEqual(term.nativeBackgroundColor.hexString, "#121619")
         XCTAssertTrue(term.isOpaque)
     }
+
+    func testBlurBackdropMaskImageDoesNotRetainFreeformIslandView() throws {
+        weak var weakIsland: FreeformIslandView?
+        var retainedMaskImage: NSImage?
+
+        try autoreleasepool {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil,
+                width: 8,
+                height: 8,
+                bitsPerComponent: 8,
+                bytesPerRow: 32,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            let baseImage = try XCTUnwrap(ctx.makeImage())
+            let sampler = AlphaHitSampler(baseImage: baseImage, logicalSize: CGSize(width: 200, height: 140))
+
+            let desc = IslandDescriptor(
+                rect: SkinRect(x: 10, y: 10, width: 120, height: 80),
+                corner: 12,
+                backdrop: .blur
+            )
+            let island = FreeformIslandView(role: "channels", descriptor: desc, alphaSampler: sampler)
+            weakIsland = island
+            island.layoutSubtreeIfNeeded()
+            retainedMaskImage = island.backdropBlurViewForTesting?.maskImage
+            XCTAssertNotNil(retainedMaskImage)
+            _ = retainedMaskImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+
+        withExtendedLifetime(retainedMaskImage) {
+            XCTAssertNil(weakIsland, "backdropBlurView.maskImage closure must not retain FreeformIslandView")
+        }
+    }
 }
