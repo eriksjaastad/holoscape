@@ -1034,18 +1034,27 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
     }
 
     func testSkinSwitchViaSettingsPreservesWindowAlphaInBothDirections() throws {
-        let controller = try makeController()
-        let configDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        _ = NSApplication.shared
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("AlphaBridgeConfig-\(UUID().uuidString)")
-        let configService = ConfigService(configDir: configDir)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+
+        let configService = ConfigService(configDir: tempRoot)
         var config = HoloscapeConfig.default
         config.appearance.transparency = 0.62
+        config.appearance.backgroundColor = "#f7f7f7"
+        config.appearance.themeOverrides = ["backgroundColor": "#f7f7f7"]
         configService.save(config)
+
+        let channelManager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: channelManager, configService: configService)
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: configDir)
+            controller.window.close()
+            controller.skinEngine.stopWatching()
+            try? FileManager.default.removeItem(at: tempRoot)
         }
 
-        AppDelegate.applyWindowChromeAppearance(config.appearance, to: controller.window)
+        AppDelegate.applyWindowChromeAppearance(controller.resolvedAppearanceForLaunch, to: controller.window)
         XCTAssertEqual(controller.window.alphaValue, 0.62, accuracy: 0.01)
 
         let settingsController = AppearanceSettingsWindowController(
@@ -1068,6 +1077,11 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         drainMainQueue()
         XCTAssertFalse(controller.window is ShapedBorderlessWindow)
         XCTAssertEqual(controller.window.alphaValue, 0.62, accuracy: 0.01)
+        let expectedBg = try XCTUnwrap(NSColor(hex: "#f7f7f7")?.usingColorSpace(.sRGB))
+        let actualBg = try XCTUnwrap(controller.window.backgroundColor.usingColorSpace(.sRGB))
+        XCTAssertEqual(actualBg.redComponent, expectedBg.redComponent, accuracy: 0.01)
+        XCTAssertEqual(actualBg.greenComponent, expectedBg.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(actualBg.blueComponent, expectedBg.blueComponent, accuracy: 0.01)
     }
 
     // MARK: - Fixture

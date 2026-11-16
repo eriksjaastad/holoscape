@@ -17,7 +17,24 @@ extension MainWindowController {
         // charcoal behind the content view's CAShapeLayer mask, making
         // cut corners render opaque instead of revealing the desktop.
         guard !(window is ShapedBorderlessWindow) else { return }
-        let resolvedBg = Self.resolveWindowBackground(from: skinContext)
+        let defaultSurface = SkinContext.defaultSurface(for: .windowBackground)
+        let activeSurface = skinContext.currentState(for: .windowBackground)
+        let usesDefaultFill: Bool
+        switch (activeSurface.fill, defaultSurface.fill) {
+        case (.color(let a), .color(let b)):
+            usesDefaultFill = a == b
+        case (.gradient(let da, let sa), .gradient(let db, let sb)):
+            usesDefaultFill = da == db && sa == sb
+        default:
+            usesDefaultFill = false
+        }
+        let resolvedBg: NSColor
+        if usesDefaultFill,
+           let configuredBg = NSColor(hex: currentAppearance.backgroundColor.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            resolvedBg = configuredBg
+        } else {
+            resolvedBg = Self.resolveWindowBackground(from: skinContext)
+        }
         window.isOpaque = resolvedBg.alphaComponent >= 1.0
         window.backgroundColor = resolvedBg
     }

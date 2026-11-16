@@ -90,8 +90,15 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
             // First split: wrap in NSSplitView
             activePane.removeFromSuperview()
             let splitView = Self.makeSplitView(isVertical: isVertical, arranging: [activePane, newPane])
+            splitView.frame = bounds
             pinToEdges(splitView)
             rootSplitView = splitView
+            layoutSubtreeIfNeeded()
+            let span = isVertical ? bounds.width : bounds.height
+            if span > 0 {
+                splitView.setPosition(span / 2, ofDividerAt: 0)
+                layoutSubtreeIfNeeded()
+            }
         } else if let parentSplit = activePane.superview as? NSSplitView {
             if parentSplit.isVertical == isVertical {
                 if let activeIndex = parentSplit.arrangedSubviews.firstIndex(where: { $0 === activePane }) {
@@ -100,11 +107,30 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
                     parentSplit.addArrangedSubview(newPane)
                 }
             } else {
+                layoutSubtreeIfNeeded()
+                let replacedFrame = activePane.frame
+                let dividerCount = max(0, parentSplit.arrangedSubviews.count - 1)
+                let priorDividerPositions = (0..<dividerCount).map { index -> CGFloat in
+                    let subview = parentSplit.arrangedSubviews[index]
+                    return parentSplit.isVertical ? subview.frame.maxX : subview.frame.maxY
+                }
                 let activeIndex = parentSplit.arrangedSubviews.firstIndex(where: { $0 === activePane })
                     ?? parentSplit.arrangedSubviews.count
                 activePane.removeFromSuperview()
                 let nestedSplit = Self.makeSplitView(isVertical: isVertical, arranging: [activePane, newPane])
+                if replacedFrame.width > 0, replacedFrame.height > 0 {
+                    nestedSplit.frame = replacedFrame
+                }
                 parentSplit.insertArrangedSubview(nestedSplit, at: activeIndex)
+                for (index, position) in priorDividerPositions.enumerated() {
+                    parentSplit.setPosition(position, ofDividerAt: index)
+                }
+                layoutSubtreeIfNeeded()
+                let nestedSpan = isVertical ? nestedSplit.bounds.width : nestedSplit.bounds.height
+                if nestedSpan > 0 {
+                    nestedSplit.setPosition(nestedSpan / 2, ofDividerAt: 0)
+                    layoutSubtreeIfNeeded()
+                }
             }
         } else if let rootSplit = rootSplitView {
             // Subsequent splits: add to root
