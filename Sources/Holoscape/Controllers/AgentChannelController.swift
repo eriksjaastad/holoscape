@@ -153,16 +153,30 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
 
     var contentView: NSView { terminal.terminalContentView }
 
+    var persistedBrokerSessionID: BrokerSessionID? {
+        brokerSessionID ?? staleBrokerSessionID
+    }
+
+    func applyAppearance(_ config: AppearanceConfig) {
+        (terminal.terminalContentView as? HoloscapeTerminalView)?.applyAppearance(config)
+    }
+
+    func applySkinContext(_ skinContext: SkinContext?) {
+        (terminal.terminalContentView as? HoloscapeTerminalView)?.skinContext = skinContext
+    }
+
+    func applyPresentation(skinContext: SkinContext?, appearance: AppearanceConfig) {
+        (terminal.terminalContentView as? HoloscapeTerminalView)?.applyPresentation(
+            skinContext: skinContext,
+            appearance: appearance
+        )
+    }
+
     var recoveryAction: ChannelRecoveryAction? {
-        guard state == .disconnected || state == .stale else { return nil }
-        switch lastStartFailureKind {
-        case .brokerHostUnavailable:
-            return .retryBrokerHost
-        case .brokerSessionStale:
-            return .recreateBrokerSession
-        case .failed, .none:
-            return state == .disconnected ? .reconnect : nil
-        }
+        PTYBrokerChannelLifecycle.resolveRecoveryAction(
+            state: state,
+            lastStartFailureKind: lastStartFailureKind
+        )
     }
 
     static func brokerBacked(
@@ -627,55 +641,24 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
     }
 
     private func channelState(for startFailureKind: TerminalStartFailureKind?) -> ChannelState {
-        switch startFailureKind {
-        case .brokerHostUnavailable, .brokerSessionStale:
-            return .stale
-        case .failed, .none:
-            return .disconnected
-        }
+        PTYBrokerChannelLifecycle.channelState(for: startFailureKind)
     }
 
-    /// Apply a broker failure reported by the terminal — at start time or from a
-    /// live session that lost its broker — to the tab's recovery fields.
-    ///
-    /// Keeping this in one place is what makes the guidance a tab shows depend on
-    /// the failure kind rather than on when the failure was noticed: a broker host
-    /// outage keeps the handle and offers `retryBrokerHost`, a dropped session
-    /// keeps the dead identity and offers `recreateBrokerSession`.
     private func applyBrokerFailure(kind: TerminalStartFailureKind?) -> ChannelState {
-        lastStartFailureKind = kind
         adapterPersistentState = nil
         terminalOutputPersistentState = nil
-        switch kind {
-        case .brokerHostUnavailable:
-            // Outage is retryable: keep the handle so retry reattaches the same
-            // broker session instead of spawning a replacement.
-            if let terminalBrokerSessionID = terminal.brokerOwnedSessionID {
-                brokerSessionID = terminalBrokerSessionID
+        return PTYBrokerChannelLifecycle.applyFailure(
+            kind: kind,
+            terminal: terminal,
+            brokerSessionID: &brokerSessionID,
+            staleBrokerSessionID: &staleBrokerSessionID,
+            lastStartFailureKind: &lastStartFailureKind,
+            onStaleSession: { [weak self] in
+                self?.invalidateAdapterOwner()
             }
-            staleBrokerSessionID = nil
-        case .brokerSessionStale:
-            // The broker no longer owns the session. Retry must spawn a
-            // replacement, so drop the live handle, but keep the dead identity so
-            // guidance and tab metadata survive relaunch.
-            brokerSessionID = nil
-            staleBrokerSessionID = terminal.staleBrokerSessionID
-            invalidateAdapterOwner()
-        case .failed, .none:
-            // An indeterminate reattach failure can still belong to the saved
-            // process generation (for example, a temporarily unreadable registry).
-            // Mirror any retained terminal handle so retry cannot create a second
-            // process merely because the failure was not classifiable.
-            if let terminalBrokerSessionID = terminal.brokerOwnedSessionID {
-                brokerSessionID = terminalBrokerSessionID
-            }
-        }
-        return channelState(for: kind)
+        )
     }
 
-    /// Downgrade a live tab whose broker host or session disappeared underneath
-    /// it. Reported by the terminal process so the failure is explicit instead of
-    /// being swallowed or trapping in the middle of an output poll.
     private func handleSessionFailure(_ failure: TerminalSessionFailure) {
         lastSessionFailureState = failure.kind == .failed
             ? brokerFailureState(reason: failure.description)
@@ -685,11 +668,7 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
             brokerSessionPersistenceIsAuthoritative = true
         }
         let downgradedState = applyBrokerFailure(kind: failure.kind)
-        guard state != downgradedState else {
-            // Repeated reports (further keystrokes, a layout pass) must not churn
-            // the tab bar or rewrite persisted state.
-            return
-        }
+        guard state != downgradedState else { return }
         state = downgradedState
         delegate?.channelStateDidChange(self, to: downgradedState)
     }
@@ -750,38 +729,23 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
         label: String?,
         workingDirectory: String?
     ) -> Bool {
-        guard let brokerSessionCoordinator else { return true }
-        let request = BrokerSessionLaunchRequest(
+        PTYBrokerChannelLifecycle.startSession(
+            coordinator: brokerSessionCoordinator,
+            channelId: channelId,
+            channelType: channelType,
             command: command,
             arguments: arguments,
-            workingDirectory: workingDirectory,
             environmentProfile: environmentProfile,
-            initialSize: terminal.currentGridSize
+            label: label,
+            workingDirectory: workingDirectory,
+            initialSize: terminal.currentGridSize,
+            logPrefix: "Agent",
+            brokerSessionID: &brokerSessionID
         )
-        do {
-            brokerSessionID = try brokerSessionCoordinator.start(
-                request,
-                channelType: channelType,
-                label: label,
-                attachedChannelID: channelId
-            ).id
-            return true
-        } catch {
-            // An injected coordinator means this channel owns its broker metadata
-            // (test-injected agents). A broker host outage here is an expected
-            // runtime condition, so report it and let the caller take its explicit
-            // disconnected/reconnect path instead of trapping.
-            NSLog("Agent broker session start failed: \(error)")
-            return false
-        }
     }
 
     private func recordBrokerDetach() {
-        _ = brokerDetachOutcome()
-    }
-
-    private func brokerDetachOutcome() -> TerminalCleanupOutcome {
-        BrokerSessionCleanup.detach(
+        _ = BrokerSessionCleanup.detach(
             brokerSessionID,
             using: brokerSessionCoordinator,
             logPrefix: "Agent"
@@ -789,27 +753,17 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
     }
 
     private func recordBrokerExit(exitCode: Int32?) {
-        guard let brokerSessionCoordinator, let brokerSessionID else { return }
-        do {
-            if let exitCode {
-                _ = try brokerSessionCoordinator.exit(brokerSessionID, exitCode: exitCode)
-            } else {
-                _ = try brokerSessionCoordinator.markErrored(brokerSessionID)
-            }
-        } catch {
-            // Same boundary as detach: an unavailable broker must not trap the app
-            // on process exit. The unrecorded transition stays reconcilable.
-            NSLog("Agent broker session exit failed: \(error)")
-            lastSessionFailureState = brokerFailureState(reason: String(describing: error))
-        }
+        PTYBrokerChannelLifecycle.recordExit(
+            coordinator: brokerSessionCoordinator,
+            brokerSessionID: brokerSessionID,
+            exitCode: exitCode,
+            recoveryAction: recoveryAction,
+            logPrefix: "Agent",
+            lastSessionFailureState: &lastSessionFailureState
+        )
     }
 
     private func brokerFailureState(reason: String) -> PersistentChannelState {
-        PersistentChannelState(
-            kind: .error,
-            source: .brokerRegistry,
-            reason: reason,
-            recoveryAction: recoveryAction
-        )
+        PTYBrokerChannelLifecycle.failureState(reason: reason, recoveryAction: recoveryAction)
     }
 }

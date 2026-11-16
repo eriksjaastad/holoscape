@@ -1,6 +1,8 @@
 import XCTest
 import AppKit
 import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 @testable import Holoscape
 
 /// Chrome v4 Task 11.3 — MainWindowController chrome-mode-branch
@@ -348,6 +350,35 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertEqual(zoom.action, NSSelectorFromString("handleChromeZoomButton:"))
     }
 
+    func testChromeCloseButtonClosesShapedBorderlessWindowAndRespectsDelegate() throws {
+        let controller = try makeController(persistedSkin: "HoloscapeClassic-live")
+        drainMainQueue()
+
+        let window = controller.window
+        XCTAssertTrue(window is ShapedBorderlessWindow)
+        let close = try XCTUnwrap(controller.chromeWindowControlButton(.closeButton))
+
+        window.orderFront(nil)
+        XCTAssertTrue(window.isVisible)
+
+        let denySpy = DenyCloseWindowDelegateSpy()
+        window.delegate = denySpy
+        close.performClick(nil)
+        XCTAssertTrue(denySpy.called, "Close button must consult delegate windowShouldClose(_:)")
+        XCTAssertTrue(window.isVisible, "ShapedBorderlessWindow must remain open when delegate returns false")
+
+        window.delegate = controller
+        let closeExpectation = expectation(
+            forNotification: NSWindow.willCloseNotification,
+            object: window,
+            handler: nil
+        )
+
+        close.performClick(nil)
+        wait(for: [closeExpectation], timeout: 1.0)
+        XCTAssertFalse(window.isVisible)
+    }
+
     func testTitledWindowRecipe() {
         // Pair with above — validates the inverse path used when a
         // v4 chrome skin is replaced by a pre-v4 skin (Req 3.1a).
@@ -468,38 +499,563 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertNil(content.sampler, "tearDown must clear the sampler")
     }
 
+    func testDataDrivenLayoutDescriptorsConfigureControlsDockAndDragHandles() throws {
+        let controller = try makeController()
+        let contentView = ShapedContentView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        let chrome = ChromeDescriptor(
+            mode: .baked,
+            image: "chrome.png",
+            width: 1000,
+            height: 700,
+            interiorRect: SkinRect(x: 20, y: 40, width: 960, height: 640)
+        )
+        let customLayout = SkinLayoutDescriptor(
+            windowControlsDock: SkinRect(x: 400, y: 20, width: 100, height: 34),
+            dragRects: [
+                SkinRect(x: 300, y: 10, width: 680, height: 50),
+                SkinRect(x: 10, y: 60, width: 220, height: 30),
+            ]
+        )
+
+        controller.installWindowControlButtons(in: contentView, chrome: chrome, layout: customLayout)
+        controller.installChromeDragHandles(in: contentView, chrome: chrome, layout: customLayout)
+
+        let close = try XCTUnwrap(controller.chromeWindowControlButton(.closeButton))
+        // Dock midX = 450, standardGroupWidth = 54 => leadingX = 423
+        // Dock midY = 37, buttonSize = 14 => topY = 30 => bottom-left y = 700 - 30 - 14 = 656
+        XCTAssertEqual(close.frame.minX, 423, accuracy: 0.5)
+        XCTAssertEqual(close.frame.minY, 656, accuracy: 0.5)
+        XCTAssertEqual(controller.chromeDragOverlaysForTesting.count, 2)
+        XCTAssertEqual(contentView.chromeDragRegions.count, 2)
+    }
+
+    func testMercuryDeckTransparentGapClicksThroughAndSeamStaysClear() throws {
+        let controller = try makeController(persistedSkin: "MercuryDeck")
+        drainMainQueue()
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+
+        let shapedRoot = try XCTUnwrap(controller.window.contentView as? ShapedContentView)
+        XCTAssertNotNil(shapedRoot.alphaSampler, "Baked chrome skin must install an AlphaHitSampler on ShapedContentView")
+
+        // Point inside the 20pt transparent gap between the left channel spine and right screen body
+        // above the mid-body bridge (x=255, topLeftY=100 => bottom-left y=600) must click through.
+        XCTAssertNil(
+            shapedRoot.hitTest(NSPoint(x: 255, y: 600)),
+            "Transparent inter-vessel gap must return nil on hitTest so clicks pass through to the desktop"
+        )
+        // Point on the opaque main body top shelf (x=500, topLeftY=50 => bottom-left y=650) must hit.
+        XCTAssertNotNil(shapedRoot.hitTest(NSPoint(x: 500, y: 650)))
+
+        // VesselSeamView must not paint an opaque background over the transparent gap or intercept hits.
+        let seamView = controller.vesselSeamViewForTesting
+        XCTAssertEqual(seamView.layer?.backgroundColor, NSColor.clear.cgColor)
+        XCTAssertNil(seamView.hitTest(NSPoint(x: 10, y: 100)))
+    }
+
+    func testDensityModeNotificationForwardsToActiveChromeHost() throws {
+        let controller = try makeController(persistedSkin: "HoloscapeClassic-live")
+        drainMainQueue()
+
+        let host = try XCTUnwrap(controller.currentChromeHostView)
+        XCTAssertFalse(host.renderers.isEmpty)
+
+        NotificationCenter.default.post(
+            name: .densityModeDidChange,
+            object: nil,
+            userInfo: ["current": DensityModeManager.Mode.off.rawValue]
+        )
+        XCTAssertTrue(host.renderers.isEmpty, ".densityModeDidChange notification must forward .off to ChromeHostView")
+
+        NotificationCenter.default.post(
+            name: .densityModeDidChange,
+            object: nil,
+            userInfo: ["current": DensityModeManager.Mode.full.rawValue]
+        )
+        XCTAssertFalse(host.renderers.isEmpty, ".densityModeDidChange notification must forward .full to ChromeHostView")
+    }
+
+    func testChromeDebugOverlayInstallsIntoHostAndResolvesSurfaceWindowBackground() throws {
+        let controller = try makeController()
+        let chrome = ChromeDescriptor(
+            mode: .baked,
+            image: "chrome.png",
+            width: 1000,
+            height: 700,
+            interiorRect: SkinRect(x: 16, y: 40, width: 968, height: 644)
+        )
+        let baseImage = makeRGBAImage(widthPx: 64, heightPx: 64)
+        let host = ChromeHostView(chrome: chrome, baseImage: baseImage, clock: nil)
+
+        XCTAssertNil(
+            controller.installChromeDebugOverlayIfEnabled(
+                chrome: chrome,
+                baseImage: baseImage,
+                windowShape: nil,
+                into: host,
+                forceEnable: false
+            ),
+            "Debug overlay must not install when HOLOSCAPE_PNG_CHROME_DEBUG is unset"
+        )
+
+        let overlay = try XCTUnwrap(
+            controller.installChromeDebugOverlayIfEnabled(
+                chrome: chrome,
+                baseImage: baseImage,
+                windowShape: nil,
+                into: host,
+                forceEnable: true
+            )
+        )
+        XCTAssertTrue(host.subviews.contains(overlay))
+        XCTAssertNil(overlay.hitTest(NSPoint(x: 20, y: 20)), "ChromeDebugOverlay must remain click-through")
+    }
+
+    func testSwitchToChannelUpdatesComposerPlaceholder() throws {
+        let controller = try makeController()
+        let first = controller.channelManager.createChannel(
+            type: .bridge,
+            role: "Bridge",
+            workingDirectory: nil
+        ) { id, _, _, instanceNum, _ in
+            BridgeChannelController(id: id, channelManager: controller.channelManager, instanceNumber: instanceNum)
+        }
+        let second = controller.channelManager.createChannel(
+            type: .bridge,
+            role: "Bridge",
+            workingDirectory: nil
+        ) { id, _, _, instanceNum, _ in
+            BridgeChannelController(id: id, channelManager: controller.channelManager, instanceNumber: instanceNum)
+        }
+
+        controller.switchToChannel(first.channelId)
+        XCTAssertEqual(
+            controller.inputBoxForTesting.placeholderString,
+            "Message #\(first.displayLabel) — Enter to send · Shift+Enter for newline · Drop or paste photos"
+        )
+
+        controller.switchToChannel(second.channelId)
+        XCTAssertEqual(
+            controller.inputBoxForTesting.placeholderString,
+            "Message #\(second.displayLabel) — Enter to send · Shift+Enter for newline · Drop or paste photos"
+        )
+    }
+
+    func testSkinContextAndAppearancePropagateToNewAndLiveChannels() throws {
+        let controller = try makeController()
+        let bridge = controller.channelManager.createChannel(
+            type: .bridge,
+            role: "Bridge",
+            workingDirectory: nil
+        ) { id, _, _, instanceNum, _ in
+            BridgeChannelController(id: id, channelManager: controller.channelManager, instanceNumber: instanceNum)
+        } as! BridgeChannelController
+        let shell = controller.channelManager.createChannel(
+            type: .shell,
+            role: "Shell",
+            workingDirectory: nil
+        ) { id, _, _, instanceNum, _ in
+            ShellChannelController(id: id, instanceNumber: instanceNum)
+        } as! ShellChannelController
+
+        controller.configureChannelPresentation(bridge)
+        controller.configureChannelPresentation(shell)
+
+        var updatedAppearance = AppearanceConfig.default
+        updatedAppearance.fontFamily = "Menlo"
+        updatedAppearance.fontSize = 17
+        updatedAppearance.backgroundColor = "#1a2230"
+        controller.applyAppearance(updatedAppearance)
+
+        let terminalView = try XCTUnwrap(shell.contentView as? HoloscapeTerminalView)
+        XCTAssertEqual(terminalView.font.pointSize, 17, accuracy: 0.01)
+        XCTAssertEqual(bridge.backgroundColorForTesting.hexString, "#1a2230")
+
+        var customSurface = SkinContext.defaultSurface(for: .windowBackground)
+        customSurface.fill = .color(NSColor(hex: "#2a1b3d")!)
+        controller.applySkin([.windowBackground: customSurface])
+        XCTAssertEqual(bridge.backgroundColorForTesting.hexString, "#2a1b3d")
+
+        controller.reloadSkin(named: "MercuryDeck")
+        XCTAssertEqual(terminalView.nativeBackgroundColor.hexString, "#121619")
+    }
+
+    func testTabBarContextMenuDelegatesToSharedChannelMenuAndUnknownReturnsNil() throws {
+        let controller = try makeController()
+        let channel = controller.channelManager.createChannel(
+            type: .bridge,
+            role: "Bridge",
+            workingDirectory: nil
+        ) { id, _, _, instanceNum, _ in
+            BridgeChannelController(id: id, channelManager: controller.channelManager, instanceNumber: instanceNum)
+        }
+        controller.configureChannelPresentation(channel)
+
+        let tabMenu = try XCTUnwrap(
+            controller.tabBarForTesting.contextMenu(forChannelWithId: channel.channelId),
+            "TabBarView right-click menu must delegate through MainWindowController to buildContextMenu(for:)"
+        )
+        let sidebarMenu = try XCTUnwrap(
+            controller.sidebarView(controller.sidebarViewForTesting, contextMenuForChannelWithId: channel.channelId)
+        )
+        let tabTitles = tabMenu.items.map(\.title)
+        XCTAssertEqual(tabTitles, sidebarMenu.items.map(\.title))
+        XCTAssertTrue(tabTitles.contains("Close"))
+        XCTAssertTrue(tabTitles.contains("Rename"))
+        XCTAssertTrue(tabTitles.contains("Duplicate"))
+        XCTAssertTrue(tabTitles.contains("Pin"))
+        XCTAssertTrue(tabTitles.contains("Mute Notifications"))
+        XCTAssertTrue(tabTitles.contains("Copy Session Info"))
+        for item in tabMenu.items where !item.isSeparatorItem {
+            XCTAssertEqual(item.representedObject as? UUID, channel.channelId)
+        }
+
+        XCTAssertNil(controller.tabBarForTesting.contextMenu(forChannelWithId: UUID()))
+    }
+
+    func testMultiSkinRoundTripSwitchesVesselIslandsAndDefaultCleanly() throws {
+        let skinsDir = try makeIsolatedSkinsRoot()
+        try writeIslandsFixtureSkin(
+            named: "TestIslandsRoundTripPods",
+            in: skinsDir,
+            includeComposerAndTabs: true,
+            includeBlurAndPolygon: true
+        )
+        try writeIslandsFixtureSkin(
+            named: "TestIslandsRoundTripStacked",
+            in: skinsDir,
+            includeComposerAndTabs: false,
+            includeBlurAndPolygon: false
+        )
+
+        let controller = try makeController()
+        let engine = SkinEngine()
+
+        let specs: [(name: String, isIslands: Bool, expectedSeamWidth: CGFloat?, gapPoint: NSPoint, expectedOverlayCount: Int)] = [
+            ("MercuryDeck", false, 20, NSPoint(x: 255, y: 600), 5),
+            ("TestIslandsRoundTripPods", true, nil, NSPoint(x: 270, y: 350), 1),
+            ("TestIslandsRoundTripStacked", true, nil, NSPoint(x: 270, y: 350), 1),
+        ]
+
+        var previousWindow: NSWindow?
+        var previousHost: ChromeHostView?
+        var previousRoot: ShapedContentView?
+
+        for spec in specs {
+            let loaded = try engine.loadComposite(named: spec.name)
+            controller.reloadSkin(named: spec.name)
+            drainMainQueue()
+            controller.window.contentView?.layoutSubtreeIfNeeded()
+
+            if let outgoingHost = previousHost {
+                XCTAssertTrue(outgoingHost.renderers.isEmpty, "Outgoing \(spec.name) predecessor renderers must tear down")
+                XCTAssertNil(outgoingHost.superview)
+            }
+            if let outgoingWindow = previousWindow {
+                XCTAssertNil(outgoingWindow.delegate)
+            }
+            if let outgoingRoot = previousRoot {
+                XCTAssertNil(outgoingRoot.alphaSampler)
+                XCTAssertTrue(outgoingRoot.chromeDragRegions.isEmpty)
+            }
+
+            let activeWindow = controller.window
+            let activeHost = try XCTUnwrap(controller.currentChromeHostView)
+            let activeInterior = try XCTUnwrap(controller.currentChromeInteriorView)
+            let activeRoot = try XCTUnwrap(activeWindow.contentView as? ShapedContentView)
+            let expectedAnims = loaded.chrome?.animations?.count ?? 0
+
+            if let outgoingWindow = previousWindow {
+                XCTAssertFalse(activeWindow === outgoingWindow)
+            }
+            XCTAssertTrue(activeWindow is ShapedBorderlessWindow)
+            XCTAssertTrue(activeWindow.isMovableByWindowBackground)
+            XCTAssertNotNil(activeRoot.alphaSampler)
+            XCTAssertEqual(activeHost.renderers.count, expectedAnims)
+            XCTAssertEqual(controller.chromeAnimationClock._testLiveSubscriberCount, expectedAnims,
+                           "\(spec.name): animation clock must not retain renderers from prior skins")
+            if expectedAnims > 0 {
+                XCTAssertTrue(controller.chromeAnimationClock._testIsRunning)
+            }
+            XCTAssertEqual(controller.chromeDragOverlaysForTesting.count, spec.expectedOverlayCount)
+            XCTAssertEqual(activeRoot.chromeDragRegions.count, spec.expectedOverlayCount)
+            if spec.expectedOverlayCount > 0 {
+                XCTAssertEqual(activeRoot.chromeDragExclusionRegions.count, 3)
+            }
+            if let expectedSeamWidth = spec.expectedSeamWidth {
+                XCTAssertEqual(controller.vesselSeamViewForTesting.frame.width, expectedSeamWidth, accuracy: 0.5)
+                XCTAssertEqual(controller.appContentHost.subviews.count, 6)
+            } else {
+                XCTAssertNil(controller.vesselSeamViewForTesting.superview)
+                XCTAssertNotNil(controller.channelsIslandViewForTesting)
+                XCTAssertNotNil(controller.screenIslandViewForTesting)
+            }
+            XCTAssertNil(activeRoot.hitTest(spec.gapPoint),
+                         "\(spec.name) transparent inter-element void must click through")
+            XCTAssertTrue(controller.appContentHost.superview === activeInterior)
+
+            previousWindow = activeWindow
+            previousHost = activeHost
+            previousRoot = activeRoot
+        }
+
+        let lastChromeWindow = try XCTUnwrap(previousWindow)
+        let lastChromeHost = try XCTUnwrap(previousHost)
+
+        controller.reloadSkin(named: "Default")
+        drainMainQueue()
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(lastChromeHost.renderers.isEmpty)
+        XCTAssertNil(lastChromeHost.superview)
+        XCTAssertNil(lastChromeWindow.delegate)
+        XCTAssertNil(controller.currentChromeHostView)
+        XCTAssertNil(controller.currentChromeInteriorView)
+        XCTAssertNil(controller.chromeWindowControlHoverGroup)
+        XCTAssertTrue(controller.chromeWindowControlButtons.isEmpty)
+        XCTAssertTrue(controller.chromeDragOverlaysForTesting.isEmpty)
+        XCTAssertFalse(controller.chromeAnimationClock._testIsRunning)
+        XCTAssertEqual(controller.chromeAnimationClock._testLiveSubscriberCount, 0)
+        XCTAssertFalse(controller.window is ShapedBorderlessWindow)
+        XCTAssertTrue(controller.window.styleMask.contains(.titled))
+        XCTAssertTrue(controller.window.styleMask.contains(.resizable))
+        XCTAssertFalse(controller.window.isMovableByWindowBackground)
+        let defaultRoot = try XCTUnwrap(controller.window.contentView as? ShapedContentView)
+        XCTAssertNil(defaultRoot.alphaSampler)
+        XCTAssertNil(defaultRoot.sampler)
+        XCTAssertTrue(defaultRoot.chromeDragRegions.isEmpty)
+        XCTAssertTrue(defaultRoot.chromeDragExclusionRegions.isEmpty)
+        XCTAssertTrue(controller.appContentHost.superview === defaultRoot)
+        XCTAssertEqual(controller.appContentHost.subviews.count, 6)
+        XCTAssertNil(controller.vesselSeamViewForTesting.superview)
+        XCTAssertNil(controller.channelsIslandViewForTesting)
+        XCTAssertNil(controller.screenIslandViewForTesting)
+        XCTAssertNil(controller.composerIslandViewForTesting)
+        XCTAssertNil(controller.tabsIslandViewForTesting)
+    }
+
+    func testIslandsFixtureLayoutTranslucencySidebarCollapseComposerClampAndTerminalSkinContext() throws {
+        let skinsDir = try makeIsolatedSkinsRoot()
+        try writeIslandsFixtureSkin(
+            named: "TestIslandsPods",
+            in: skinsDir,
+            includeComposerAndTabs: true,
+            includeBlurAndPolygon: true
+        )
+        try writeIslandsFixtureSkin(
+            named: "TestIslandsStacked",
+            in: skinsDir,
+            includeComposerAndTabs: false,
+            includeBlurAndPolygon: false
+        )
+
+        let controller = try makeController(persistedSkin: "TestIslandsPods")
+        let channel = controller.channelManager.createChannel(
+            type: .shell,
+            role: "Shell",
+            workingDirectory: nil
+        ) { id, _, _, instanceNum, _ in
+            ShellChannelController(id: id, instanceNumber: instanceNum)
+        }
+        controller.configureChannelPresentation(channel)
+        controller.switchToChannel(channel.channelId)
+        drainMainQueue()
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+
+        // 1. Terminal skinContext wiring + translucent container chrome
+        let terminalView = try XCTUnwrap(channel.contentView as? HoloscapeTerminalView)
+        XCTAssertTrue(terminalView.skinContext === controller.skinContext,
+                      "HoloscapeTerminalView must receive skinContext from applySkinContext(to:)")
+        XCTAssertEqual(controller.sidebarContainerForTesting.layer?.backgroundColor, NSColor.clear.cgColor)
+        XCTAssertEqual(controller.inputContainerForTesting.backgroundColor, .clear)
+        XCTAssertFalse(controller.inputContainerForTesting.drawsBackground)
+
+        // 2. Islands mounted with padding, polygon path, and .blur backdrop mask
+        let channelsIsland = try XCTUnwrap(controller.channelsIslandViewForTesting)
+        let screenIsland = try XCTUnwrap(controller.screenIslandViewForTesting)
+        let composerIsland = try XCTUnwrap(controller.composerIslandViewForTesting)
+        let tabsIsland = try XCTUnwrap(controller.tabsIslandViewForTesting)
+        XCTAssertTrue(controller.sidebarViewForTesting.isDescendant(of: channelsIsland.contentView))
+        XCTAssertTrue(controller.splitPaneManagerForTesting.isDescendant(of: screenIsland.contentView))
+        XCTAssertTrue(controller.inputBoxForTesting.isDescendant(of: composerIsland.contentView))
+        XCTAssertNotNil(channelsIsland.backdropBlurViewForTesting?.maskImage)
+        XCTAssertNotNil(screenIsland.maskLayerForTesting?.path)
+
+        // Split panes live cleanly inside screen island
+        controller.splitPaneManagerForTesting.splitHorizontal()
+        drainMainQueue()
+        XCTAssertEqual(controller.splitPaneManagerForTesting.paneCount, 2)
+        XCTAssertTrue(controller.splitPaneManagerForTesting.isDescendant(of: screenIsland.contentView))
+
+        // 3. One-window-pixel rule + translucent glass (alpha=80 hits & maps to mask alpha 255; void clicks through & mask alpha 0)
+        let root = try XCTUnwrap(controller.window.contentView as? ShapedContentView)
+        XCTAssertFalse(controller.window.isOpaque)
+        XCTAssertNil(root.hitTest(NSPoint(x: 270, y: 350)), "Transparent void between islands must click through")
+        XCTAssertNotNil(root.hitTest(NSPoint(x: 400, y: 350)), "Translucent glass inside screen island must stay clickable")
+        let maskCG = try XCTUnwrap(root.layer?.mask?.contents) as! CGImage
+        let maskData = try XCTUnwrap(maskCG.dataProvider?.data as Data?)
+        let bpr = maskCG.bytesPerRow
+        let sx = maskCG.width / 1000
+        let sy = maskCG.height / 700
+        XCTAssertEqual(maskData[(350 * sy) * bpr + (270 * sx) * 4 + 3], 0)
+        XCTAssertEqual(maskData[(350 * sy) * bpr + (400 * sx) * 4 + 3], 255)
+
+        // 4. Detached composer hides resize handle & clamps auto-grow inside island height
+        XCTAssertTrue(controller.inputResizeHandleForTesting.isHidden)
+        controller.inputBoxForTesting.string = Array(repeating: "line", count: 14).joined(separator: "\n")
+        NotificationCenter.default.post(name: NSText.didChangeNotification, object: controller.inputBoxForTesting)
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(controller.inputHeightForTesting, 50,
+                                 "Composer height must clamp to island content height minus mode bar overhead")
+
+        // 5. Sidebar collapse moves TabBarView into `tabs` island when defined
+        controller.toggleSidebar()
+        drainMainQueue()
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(channelsIsland.isHidden)
+        XCTAssertFalse(tabsIsland.isHidden)
+        XCTAssertTrue(controller.tabBarForTesting.isDescendant(of: tabsIsland.contentView))
+
+        // 6. When `tabs` island is omitted, collapsed sidebar places TabBarView at top of `screen` island
+        controller.reloadSkin(named: "TestIslandsStacked")
+        drainMainQueue()
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertNil(controller.composerIslandViewForTesting)
+        XCTAssertNil(controller.tabsIslandViewForTesting)
+        let stackedScreen = try XCTUnwrap(controller.screenIslandViewForTesting)
+        XCTAssertTrue(controller.tabBarForTesting.isDescendant(of: stackedScreen.contentView))
+        XCTAssertTrue(controller.splitPaneManagerForTesting.isDescendant(of: stackedScreen.contentView))
+    }
+
     // MARK: - Fixture
 
-    private func makeRGBAImage(widthPx: Int, heightPx: Int) -> CGImage {
-        let bytesPerRow = widthPx * 4
-        var pixels = [UInt8](repeating: 0, count: bytesPerRow * heightPx)
-        for i in stride(from: 0, to: pixels.count, by: 4) {
-            pixels[i] = 0xFF
-            pixels[i + 1] = 0x44
-            pixels[i + 2] = 0xCC
-            pixels[i + 3] = 0xFF
+    private func makeIsolatedSkinsRoot() throws -> URL {
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("HoloscapeIslandsFixture-\(UUID().uuidString)")
+        let skinsDir = tempRoot.appendingPathComponent("skins", isDirectory: true)
+        try FileManager.default.createDirectory(at: skinsDir, withIntermediateDirectories: true)
+        let prior = ProcessInfo.processInfo.environment["HOLOSCAPE_CONFIG_DIR"]
+        setenv("HOLOSCAPE_CONFIG_DIR", tempRoot.path, 1)
+        addTeardownBlock {
+            if let prior {
+                setenv("HOLOSCAPE_CONFIG_DIR", prior, 1)
+            } else {
+                unsetenv("HOLOSCAPE_CONFIG_DIR")
+            }
+            try? FileManager.default.removeItem(at: tempRoot)
         }
-        let data = Data(pixels)
-        let provider = CGDataProvider(data: data as CFData)!
-        return CGImage(
-            width: widthPx, height: heightPx,
-            bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+        return skinsDir
+    }
+
+    private func writeIslandsFixtureSkin(
+        named name: String,
+        in skinsDir: URL,
+        includeComposerAndTabs: Bool,
+        includeBlurAndPolygon: Bool
+    ) throws {
+        let dir = skinsDir.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // Paint 2x Retina (2000x1400 px for 1000x700 logical) translucent regions (alpha=80)
+        // across each island rect, leaving x: 250..<290 (and outside interiorRect) alpha=0.
+        let width = 2000
+        let height = 1400
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider,
-            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setAllowsAntialiasing(false)
+        ctx.setShouldAntialias(false)
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setBlendMode(.copy)
+        ctx.setFillColor(red: 0x1E / 255.0, green: 0x24 / 255.0, blue: 0x36 / 255.0, alpha: 80.0 / 255.0)
+        ctx.fill(CGRect(x: 40, y: height - 1360, width: 460, height: 1280))
+        ctx.fill(CGRect(x: 580, y: height - 1360, width: 1380, height: 1280))
+        let cgImage = try XCTUnwrap(ctx.makeImage())
+        let pngURL = dir.appendingPathComponent("chrome.png")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(pngURL as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let backdropJSON = includeBlurAndPolygon ? ", \"backdrop\": \"blur\"" : ""
+        let pathJSON = includeBlurAndPolygon ? """
+        , "path": [{ "points": [
+          {"x": 290, "y": 40}, {"x": 964, "y": 40}, {"x": 980, "y": 56},
+          {"x": 980, "y": 540}, {"x": 290, "y": 540}
+        ]}]
+        """ : ""
+        let screenHeight = includeComposerAndTabs ? 500 : 640
+        let channelsHeight = includeComposerAndTabs ? 520 : 640
+        let extraIslands = includeComposerAndTabs ? """
+              ,
+              "composer": {
+                "rect": { "x": 290, "y": 576, "width": 690, "height": 104 },
+                "corner": 14,
+                "padding": { "top": 10, "right": 12, "bottom": 10, "left": 12 }
+              },
+              "tabs": {
+                "rect": { "x": 20, "y": 576, "width": 230, "height": 104 },
+                "corner": 10
+              }
+        """ : ""
+
+        let manifestJSON = """
+        {
+          "version": "4.0",
+          "name": "\(name)",
+          "chrome": {
+            "mode": "baked",
+            "image": "chrome.png",
+            "width": 1000,
+            "height": 700,
+            "interiorRect": { "x": 20, "y": 40, "width": 960, "height": 640 }
+          },
+          "layout": {
+            "windowControlsDock": { "x": 28, "y": 46, "width": 68, "height": 22 },
+            "dragRects": [{ "x": 290, "y": 40, "width": 690, "height": 28 }],
+            "islands": {
+              "channels": {
+                "rect": { "x": 20, "y": 40, "width": 230, "height": \(channelsHeight) },
+                "corner": 12,
+                "padding": { "top": 8, "right": 8, "bottom": 8, "left": 8 }\(backdropJSON)
+              },
+              "screen": {
+                "rect": { "x": 290, "y": 40, "width": 690, "height": \(screenHeight) },
+                "padding": { "top": 6, "right": 6, "bottom": 6, "left": 6 }\(pathJSON)
+              }\(extraIslands)
+            }
+          }
+        }
+        """
+        try Data(manifestJSON.utf8).write(to: dir.appendingPathComponent("skin.json"))
+    }
+
+    private func makeRGBAImage(widthPx: Int, heightPx: Int) -> CGImage {
+        let ctx = CGContext(
+            data: nil,
+            width: widthPx,
+            height: heightPx,
+            bitsPerComponent: 8,
+            bytesPerRow: widthPx * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
+        ctx.setBlendMode(.copy)
+        ctx.setFillColor(red: 1.0, green: 0x44 / 255.0, blue: 0xCC / 255.0, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+        return ctx.makeImage()!
     }
 
     private func makeController(persistedSkin: String? = nil) throws -> MainWindowController {
         _ = NSApplication.shared
 
-        let tempRoot = FileManager.default.temporaryDirectory
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("MainWindowControllerChromeBranchTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        addTeardownBlock {
-            try? FileManager.default.removeItem(at: tempRoot)
-        }
 
         let configService = ConfigService(configDir: tempRoot)
         var config = HoloscapeConfig.default
@@ -507,7 +1063,13 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         configService.save(config)
 
         let channelManager = ChannelManager(configService: configService)
-        return MainWindowController(channelManager: channelManager, configService: configService)
+        let controller = MainWindowController(channelManager: channelManager, configService: configService)
+        addTeardownBlock {
+            controller.window.close()
+            controller.skinEngine.stopWatching()
+            try? FileManager.default.removeItem(at: tempRoot)
+        }
+        return controller
     }
 
     private func hostAttachmentConstraints(for host: NSView, in container: NSView) -> [NSLayoutConstraint] {
@@ -518,5 +1080,14 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
 
     private func drainMainQueue() {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+}
+
+@MainActor
+private final class DenyCloseWindowDelegateSpy: NSObject, NSWindowDelegate {
+    var called = false
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        called = true
+        return false
     }
 }

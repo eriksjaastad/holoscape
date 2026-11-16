@@ -112,11 +112,7 @@ final class SkinContext {
     /// Build a SkinContext whose surfaces all use the built-in Default visual baseline.
     /// Used when no skin is loaded so chrome views always have a context to query.
     static func builtInDefaults(reactive: ReactiveUniformSnapshot) -> SkinContext {
-        var defaults: [SurfaceKey: ResolvedSurface] = [:]
-        for key in SurfaceKey.allCases {
-            defaults[key] = Self.defaultSurface(for: key)
-        }
-        return SkinContext(surfaces: defaults, reactive: reactive)
+        SkinContext(surfaces: builtInDefaultSurfaces, reactive: reactive)
     }
 
     // MARK: - Resolution
@@ -152,7 +148,7 @@ final class SkinContext {
     /// Apply a resolved surface's fill to the given layer. Handles all three
     /// fill variants: `color` via `backgroundColor`, `image` via `contents`
     /// (with optional ninepatch `contentsCenter`), and `gradient` by
-    /// inserting a dedicated `CAGradientLayer` sublayer.
+    /// updating or inserting a dedicated `CAGradientLayer` sublayer.
     ///
     /// `backingScale` sets `layer.contentsScale` so image assets render
     /// crisply on Retina displays (Requirement 7.3). Callers that know
@@ -165,18 +161,17 @@ final class SkinContext {
         backingScale: CGFloat = 2.0,
         spriteState: SpriteState = .normal
     ) {
-        // Clear any previously installed gradient sublayer before reapplying.
-        removeGradientSublayer(from: layer)
-
         layer.contentsScale = backingScale
 
         switch resolved.fill {
         case .color(let color):
+            removeGradientSublayer(from: layer)
             layer.backgroundColor = color.cgColor
             layer.contents = nil
             layer.contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1)
             layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
         case .image(let image, let tile, let ninepatch, let sprite):
+            removeGradientSublayer(from: layer)
             layer.backgroundColor = nil
             layer.contents = image
             if let sprite, Self.shouldRenderSprites(for: layer) {
@@ -191,13 +186,13 @@ final class SkinContext {
                 // to existing tile-mode path. Reset contentsRect to the
                 // unit square so a prior sprite-cell UV doesn't leak.
                 layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-                applyTileMode(tile, ninepatch: ninepatch, to: layer, imageSize: image.size)
+                applyTileMode(tile, image: image, ninepatch: ninepatch, to: layer, imageSize: image.size)
             }
         case .gradient(let direction, let stops):
             layer.backgroundColor = nil
             layer.contents = nil
             layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-            insertGradientSublayer(direction: direction, stops: stops, into: layer)
+            applyGradientSublayer(direction: direction, stops: stops, to: layer)
         }
     }
 
@@ -466,19 +461,15 @@ final class SkinContext {
 
     // MARK: - Image / gradient / fill helpers
 
-    private func applyTileMode(_ mode: FillDescriptor.TileMode, ninepatch: NinepatchSidecar?, to layer: CALayer, imageSize: CGSize) {
+    private func applyTileMode(_ mode: FillDescriptor.TileMode, image: NSImage, ninepatch: NinepatchSidecar?, to layer: CALayer, imageSize: CGSize) {
         switch mode {
         case .stretch:
             layer.contentsGravity = .resize
             layer.contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1)
         case .tile:
-            // CALayer does not natively tile `contents`. True tiling requires
-            // a CGPattern or a dedicated pattern layer — deferred until a skin
-            // needs it. For now, log the degradation so skin authors see it
-            // in Console.app and fall back to stretch.
-            NSLog("SkinContext: tile mode not yet implemented, falling back to stretch")
-            layer.contentsGravity = .resize
+            layer.contents = nil
             layer.contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1)
+            layer.backgroundColor = NSColor(patternImage: image).cgColor
         case .ninepatch:
             guard let sidecar = ninepatch, sidecar.isValid, imageSize.width > 0, imageSize.height > 0 else {
                 // Fall back to stretch for invalid ninepatch (Requirement 7.5).
@@ -501,28 +492,34 @@ final class SkinContext {
         layer.sublayers?.removeAll { $0.name == Self.gradientSublayerName }
     }
 
-    private func insertGradientSublayer(direction: FillDescriptor.GradientDirection, stops: [GradientStop], into layer: CALayer) {
+    private func applyGradientSublayer(direction: FillDescriptor.GradientDirection, stops: [GradientStop], to layer: CALayer) {
         // Parse each stop's hex; abort the gradient if any stop has an
         // invalid color (mismatched colors/locations produces undefined
         // CAGradientLayer output). Caller falls back to no fill, which
         // shows the layer's existing backgroundColor.
         var cgColors: [CGColor] = []
+        cgColors.reserveCapacity(stops.count)
         for stop in stops {
             guard let color = NSColor(hex: stop.color) else {
                 NSLog("SkinContext: gradient stop has invalid hex '\(stop.color)', falling back to solid color")
+                removeGradientSublayer(from: layer)
                 return
             }
             cgColors.append(color.cgColor)
         }
         guard cgColors.count == stops.count else {
             NSLog("SkinContext: gradient color count mismatch (\(cgColors.count) vs \(stops.count) stops)")
+            removeGradientSublayer(from: layer)
             return
         }
 
-        let gradient = CAGradientLayer()
-        gradient.name = Self.gradientSublayerName
+        let existing = layer.sublayers?.first { $0.name == Self.gradientSublayerName } as? CAGradientLayer
+        let gradient = existing ?? CAGradientLayer()
+        if existing == nil {
+            gradient.name = Self.gradientSublayerName
+            gradient.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        }
         gradient.frame = layer.bounds
-        gradient.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         gradient.colors = cgColors
         gradient.locations = stops.map { NSNumber(value: $0.offset) }
         switch direction {
@@ -533,7 +530,9 @@ final class SkinContext {
             gradient.startPoint = CGPoint(x: 0, y: 0.5)
             gradient.endPoint = CGPoint(x: 1, y: 0.5)
         }
-        layer.insertSublayer(gradient, at: 0)
+        if existing == nil {
+            layer.insertSublayer(gradient, at: 0)
+        }
     }
 
     // MARK: - Descriptor → ResolvedSurface conversion
@@ -762,7 +761,15 @@ final class SkinContext {
     /// A handful of surfaces seed state variants for notification and
     /// connection semantics. Per-entry snapshots let two sidebar rows
     /// resolve to different colors at the same time.
+    private static let builtInDefaultSurfaces: [SurfaceKey: ResolvedSurface] = Dictionary(
+        uniqueKeysWithValues: SurfaceKey.allCases.map { ($0, buildDefaultSurface(for: $0)) }
+    )
+
     static func defaultSurface(for key: SurfaceKey) -> ResolvedSurface {
+        builtInDefaultSurfaces[key]!
+    }
+
+    private static func buildDefaultSurface(for key: SurfaceKey) -> ResolvedSurface {
         let fill: ResolvedFill
         switch key {
         case .windowBackground, .windowTitleBar:
@@ -779,8 +786,10 @@ final class SkinContext {
             fill = .color(NSColor.clear)
         case .sidebarContainer:
             fill = .color(NSColor(hex: "#121b27")!)
-        case .sidebarRowNormal, .sidebarRowHover:
+        case .sidebarRowNormal:
             fill = .color(NSColor.clear)
+        case .sidebarRowHover:
+            fill = .color(NSColor(hex: "#1a2938")!)
         case .sidebarRowSelected:
             fill = .color(NSColor(hex: "#24485b")!)
         case .sidebarRowIndicator:
@@ -1078,26 +1087,66 @@ extension NSColor {
     /// Parse `#rgb`, `#rgba`, `#rrggbb`, or `#rrggbbaa`. Returns nil for
     /// malformed input. Ignores leading `#` if present.
     convenience init?(hex: String) {
-        var s = hex
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard [3, 4, 6, 8].contains(s.count), s.allSatisfy({ $0.isHexDigit }) else {
+        @inline(__always)
+        func nibble(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case 0x30...0x39: return byte - 0x30
+            case 0x41...0x46: return byte - 0x41 + 10
+            case 0x61...0x66: return byte - 0x61 + 10
+            default: return nil
+            }
+        }
+
+        let utf8 = hex.utf8
+        var index = utf8.startIndex
+        if index < utf8.endIndex && utf8[index] == 0x23 {
+            index = utf8.index(after: index)
+        }
+        let digitCount = utf8.distance(from: index, to: utf8.endIndex)
+
+        @inline(__always)
+        func nextByte() -> UInt8 {
+            let byte = utf8[index]
+            index = utf8.index(after: index)
+            return byte
+        }
+
+        let r, g, b, a: CGFloat
+        switch digitCount {
+        case 3, 4:
+            guard let rn = nibble(nextByte()),
+                  let gn = nibble(nextByte()),
+                  let bn = nibble(nextByte()) else { return nil }
+            let an: UInt8
+            if digitCount == 4 {
+                guard let parsed = nibble(nextByte()) else { return nil }
+                an = parsed
+            } else {
+                an = 0x0f
+            }
+            r = CGFloat(rn * 17) / 255.0
+            g = CGFloat(gn * 17) / 255.0
+            b = CGFloat(bn * 17) / 255.0
+            a = CGFloat(an * 17) / 255.0
+        case 6, 8:
+            guard let rHi = nibble(nextByte()), let rLo = nibble(nextByte()),
+                  let gHi = nibble(nextByte()), let gLo = nibble(nextByte()),
+                  let bHi = nibble(nextByte()), let bLo = nibble(nextByte()) else { return nil }
+            let aVal: UInt8
+            if digitCount == 8 {
+                guard let aHi = nibble(nextByte()), let aLo = nibble(nextByte()) else { return nil }
+                aVal = (aHi << 4) | aLo
+            } else {
+                aVal = 0xff
+            }
+            r = CGFloat((rHi << 4) | rLo) / 255.0
+            g = CGFloat((gHi << 4) | gLo) / 255.0
+            b = CGFloat((bHi << 4) | bLo) / 255.0
+            a = CGFloat(aVal) / 255.0
+        default:
             return nil
         }
-        let expanded: String
-        if s.count == 3 {
-            expanded = s.map { "\($0)\($0)" }.joined() + "ff"
-        } else if s.count == 4 {
-            expanded = s.map { "\($0)\($0)" }.joined()
-        } else if s.count == 6 {
-            expanded = s + "ff"
-        } else {
-            expanded = s
-        }
-        guard let value = UInt64(expanded, radix: 16) else { return nil }
-        let r = CGFloat((value >> 24) & 0xff) / 255.0
-        let g = CGFloat((value >> 16) & 0xff) / 255.0
-        let b = CGFloat((value >>  8) & 0xff) / 255.0
-        let a = CGFloat( value        & 0xff) / 255.0
+
         self.init(srgbRed: r, green: g, blue: b, alpha: a)
     }
 }

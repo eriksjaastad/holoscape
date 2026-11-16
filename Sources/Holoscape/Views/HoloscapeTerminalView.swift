@@ -20,6 +20,8 @@ open class HoloscapeTerminalView: LocalProcessTerminalView, TerminalProcess {
     }
     private var lastReportedAlternateScreenState = false
     private var alternateScreenMonitor: Timer?
+    private var didInstallCustomPalette = false
+    private(set) var installedAnsiColorsForTesting: [NSColor] = []
 
     var terminalContentView: NSView { self }
     var currentGridSize: TerminalGridSize {
@@ -52,7 +54,7 @@ open class HoloscapeTerminalView: LocalProcessTerminalView, TerminalProcess {
     }
 
     open override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        canAcceptFileInput(from: sender.draggingPasteboard) ? .copy : []
+        TerminalFileInput.canAccept(from: sender.draggingPasteboard) ? .copy : []
     }
 
     open override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -64,13 +66,6 @@ open class HoloscapeTerminalView: LocalProcessTerminalView, TerminalProcess {
             return
         }
         super.paste(sender)
-    }
-
-    private func canAcceptFileInput(from pasteboard: NSPasteboard) -> Bool {
-        if !TerminalFileInput.fileURLs(from: pasteboard).isEmpty {
-            return true
-        }
-        return pasteboard.availableType(from: [TerminalFileInput.imageType, .png, .tiff]) != nil
     }
 
     @discardableResult
@@ -205,6 +200,209 @@ open class HoloscapeTerminalView: LocalProcessTerminalView, TerminalProcess {
 
     func setUserInputHandler(_ handler: ((ArraySlice<UInt8>) -> Void)?) {
         onUserInput = handler
+    }
+
+    private static let defaultDarkAnsiColors: [NSColor] = ColorTheme.dark.ansiColors.compactMap { NSColor(hex: $0) }
+
+    /// Optional active skin context. When `window.background` has a custom
+    /// color surface fill (for example an 8-digit translucent hex), it applies
+    /// to the terminal surface even when the legacy manifest also declared an
+    /// opaque `windowBackground`; gradient and default surfaces continue using
+    /// `AppearanceConfig` so `Default` and `MercuryDeck` stay unchanged.
+    var skinContext: SkinContext? {
+        get { skinContextStorage }
+        set {
+            skinContextStorage = newValue
+            applyResolvedColors()
+        }
+    }
+
+    private var skinContextStorage: SkinContext?
+    private var currentAppearanceConfig: AppearanceConfig?
+    private var baselineBackgroundColor: NSColor?
+    private var lastAppliedBackgroundColor: NSColor?
+    private var lastAppliedForegroundColor: NSColor?
+    private var lastAppliedAnsiPalette: [NSColor]?
+    private var hasAppliedPresentation = false
+
+    open override var isOpaque: Bool {
+        nativeBackgroundColor.alphaComponent >= 1.0
+    }
+
+    func applyAppearance(_ config: AppearanceConfig) {
+        currentAppearanceConfig = config
+        applyResolvedColors()
+    }
+
+    /// Applies skin context and appearance config in a single consolidated terminal color/font pass.
+    func applyPresentation(skinContext: SkinContext?, appearance: AppearanceConfig) {
+        skinContextStorage = skinContext
+        currentAppearanceConfig = appearance
+        applyResolvedColors()
+    }
+
+    private func applyResolvedColors() {
+        if baselineBackgroundColor == nil {
+            baselineBackgroundColor = nativeBackgroundColor
+        }
+        let resolved = currentAppearanceConfig.map { Self.resolvedColors(from: $0) }
+        var didChangeVisualState = !hasAppliedPresentation
+
+        if let config = currentAppearanceConfig {
+            let nextFont = Self.resolveMonospaceFont(family: config.fontFamily, size: config.fontSize)
+            if font != nextFont {
+                font = nextFont
+                didChangeVisualState = true
+            }
+        }
+        if let bg = resolveBackgroundColor(appearanceBackground: resolved?.background, transparency: currentAppearanceConfig?.transparency) ?? baselineBackgroundColor {
+            if !hasAppliedPresentation || lastAppliedBackgroundColor != bg {
+                wantsLayer = true
+                nativeBackgroundColor = bg
+                layer?.isOpaque = bg.alphaComponent >= 1.0
+                lastAppliedBackgroundColor = bg
+                didChangeVisualState = true
+            }
+        }
+        if let fg = resolved?.foreground, !hasAppliedPresentation || lastAppliedForegroundColor != fg {
+            nativeForegroundColor = fg
+            lastAppliedForegroundColor = fg
+            didChangeVisualState = true
+        }
+        if let palette = resolved?.ansiPalette {
+            if !hasAppliedPresentation || lastAppliedAnsiPalette != palette {
+                installColors(palette.map { SwiftTerm.Color(nsColor: $0) })
+                installedAnsiColorsForTesting = palette
+                lastAppliedAnsiPalette = palette
+                didInstallCustomPalette = true
+                didChangeVisualState = true
+            }
+        } else if didInstallCustomPalette {
+            let fallback = Self.defaultDarkAnsiColors
+            if fallback.count == 16 {
+                installColors(fallback.map { SwiftTerm.Color(nsColor: $0) })
+                installedAnsiColorsForTesting = fallback
+                lastAppliedAnsiPalette = fallback
+            }
+            didInstallCustomPalette = false
+            didChangeVisualState = true
+        }
+        hasAppliedPresentation = true
+        guard didChangeVisualState else { return }
+        // Always poke backgroundOpacity so SwiftTerm runs colorsChanged()
+        // to invalidate cached cell/glyph backgrounds and sync layer opacity
+        // even when a custom ANSI palette is installed.
+        backgroundOpacity = backgroundOpacity
+        needsDisplay = true
+    }
+
+    private func resolveBackgroundColor(
+        appearanceBackground: NSColor?,
+        transparency: Double?
+    ) -> NSColor? {
+        if let ctx = skinContext {
+            let defaultSurface = SkinContext.defaultSurface(for: .windowBackground)
+            let surface = ctx.currentState(for: .windowBackground)
+            switch surface.fill {
+            case .color(let color):
+                let hasCustomColor: Bool
+                if case .color(let defaultColor) = defaultSurface.fill {
+                    hasCustomColor = color != defaultColor
+                } else {
+                    hasCustomColor = true
+                }
+                if hasCustomColor {
+                    if let t = transparency, t < 1.0 {
+                        let clamped = CGFloat(max(0.0, min(1.0, t)))
+                        return color.withAlphaComponent(color.alphaComponent * clamped)
+                    }
+                    return color
+                }
+            case .gradient(_, let stops):
+                if let appearanceBackground {
+                    return appearanceBackground
+                }
+                if let topStop = stops.min(by: { $0.offset < $1.offset }),
+                   let stopColor = NSColor(hex: topStop.color) {
+                    return stopColor
+                }
+            case .image:
+                break
+            }
+        }
+        return appearanceBackground
+    }
+
+    static func resolveMonospaceFont(family: String, size: Double) -> NSFont {
+        let clampedSize = CGFloat(max(8.0, min(size, 72.0)))
+        let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            if trimmed.caseInsensitiveCompare("SF Mono") == .orderedSame {
+                return NSFont(name: "SFMono-Regular", size: clampedSize)
+                    ?? NSFont.monospacedSystemFont(ofSize: clampedSize, weight: .regular)
+            }
+            if let named = NSFont(name: trimmed, size: clampedSize) {
+                return named
+            }
+            if let familyFont = NSFontManager.shared.font(
+                withFamily: trimmed,
+                traits: [],
+                weight: 5,
+                size: clampedSize
+            ) {
+                return familyFont
+            }
+        }
+        return NSFont.monospacedSystemFont(ofSize: clampedSize, weight: .regular)
+    }
+
+    static func resolvedColors(
+        from config: AppearanceConfig
+    ) -> (background: NSColor?, foreground: NSColor?, ansiPalette: [NSColor]?) {
+        let theme = config.themeName.flatMap { ColorTheme.named($0) }
+
+        let bgHex: String
+        if config.backgroundColor != AppearanceConfig.default.backgroundColor {
+            bgHex = config.backgroundColor
+        } else if let overrideBg = config.themeOverrides?["background"] ?? config.themeOverrides?["backgroundColor"] {
+            bgHex = overrideBg
+        } else if let theme {
+            bgHex = theme.background
+        } else {
+            bgHex = config.backgroundColor
+        }
+        let background = NSColor(hex: bgHex)
+
+        let fgHex = config.themeOverrides?["foreground"]
+            ?? config.ansiColors?["foreground"]
+            ?? theme?.foreground
+            ?? ColorTheme.dark.foreground
+        let foreground = NSColor(hex: fgHex)
+
+        let hasAnsiOverrides = ColorTheme.ansiColorKeys.contains {
+            config.themeOverrides?[$0] != nil || config.ansiColors?[$0] != nil
+        }
+        let ansiPalette: [NSColor]?
+        if theme != nil || hasAnsiOverrides {
+            let fallbackTheme = theme ?? ColorTheme.dark
+            var colors: [NSColor] = []
+            colors.reserveCapacity(ColorTheme.ansiColorKeys.count)
+            for (index, key) in ColorTheme.ansiColorKeys.enumerated() {
+                let hex = config.themeOverrides?[key]
+                    ?? config.ansiColors?[key]
+                    ?? fallbackTheme.ansiColors[index]
+                guard let color = NSColor(hex: hex) else {
+                    colors.removeAll()
+                    break
+                }
+                colors.append(color)
+            }
+            ansiPalette = colors.count == ColorTheme.ansiColorKeys.count ? colors : nil
+        } else {
+            ansiPalette = nil
+        }
+
+        return (background: background, foreground: foreground, ansiPalette: ansiPalette)
     }
 
     func lastLines(_ count: Int) -> [String] {

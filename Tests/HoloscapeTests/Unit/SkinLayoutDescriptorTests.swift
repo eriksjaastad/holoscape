@@ -123,4 +123,60 @@ final class SkinLayoutDescriptorTests: XCTestCase {
             return XCTFail("Unknown channel vessel verticalAlign values must decode as unsupported")
         }
     }
+
+    func testSkinDefinitionDecodesIslandsLayoutBlock() throws {
+        let json = """
+        {
+          "version": "4.0",
+          "name": "Islands Skin",
+          "layout": {
+            "islands": {
+              "channels": {
+                "rect": { "x": 24, "y": 48, "width": 236, "height": 620 },
+                "corner": 14,
+                "padding": { "top": 10, "right": 8, "bottom": 10, "left": 8 },
+                "backdrop": "blur"
+              },
+              "screen": {
+                "rect": { "x": 284, "y": 48, "width": 692, "height": 500 },
+                "corner": 12,
+                "path": [
+                  {
+                    "points": [
+                      { "x": 284, "y": 48 },
+                      { "x": 976, "y": 48 },
+                      { "x": 976, "y": 548 },
+                      { "x": 284, "y": 548 }
+                    ]
+                  }
+                ]
+              },
+              "composer": {
+                "rect": { "x": 284, "y": 564, "width": 692, "height": 112 },
+                "corner": 18
+              },
+              "tabs": {
+                "rect": { "x": 284, "y": 16, "width": 692, "height": 28 },
+                "backdrop": "acrylic"
+              }
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let skin = try JSONDecoder().decode(SkinDefinition.self, from: json)
+        let islands = try XCTUnwrap(skin.layout?.islands)
+
+        XCTAssertEqual(islands.channels.rect, SkinRect(x: 24, y: 48, width: 236, height: 620))
+        XCTAssertEqual(islands.channels.corner, 14)
+        XCTAssertEqual(islands.channels.padding, SkinLayoutInsets(top: 10, right: 8, bottom: 10, left: 8))
+        XCTAssertEqual(islands.channels.backdrop, .blur)
+        XCTAssertEqual(islands.screen.rect, SkinRect(x: 284, y: 48, width: 692, height: 500))
+        XCTAssertEqual(islands.screen.path?.count, 1)
+        XCTAssertEqual(islands.composer?.rect.height, 112)
+        XCTAssertEqual(islands.tabs?.rect.width, 692)
+        guard case .unsupported("acrylic") = islands.tabs?.backdrop else {
+            return XCTFail("Unknown island backdrop values must decode as unsupported instead of failing manifest decode")
+        }
+    }
 }

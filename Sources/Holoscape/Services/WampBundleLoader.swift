@@ -177,6 +177,86 @@ final class WampBundleLoader {
         return subdir
     }
 
+    /// Extract a ZIP-backed skin archive (`.wamp` or `.zip`) into `destination`,
+    /// reusing every sandbox path check, symlink gate, non-file skip, and size cap.
+    func extractValidatedArchive(at archiveURL: URL, into destination: URL) throws {
+        do {
+            try extractArchive(at: archiveURL, into: destination)
+        } catch {
+            throw Self.typedIOError(error)
+        }
+    }
+
+    /// Package a directory-layout skin into a portable `.wamp` ZIP archive,
+    /// enforcing sandbox path rules, symlink rejection, manifest presence, and size caps.
+    internal func archiveDirectory(at sourceDirectory: URL, to archiveURL: URL) throws {
+        guard let sandbox = self.sandbox else {
+            throw LoadError.ioFailure(
+                "sandbox not configured — refusing to archive; SkinEngine must set loader.sandbox"
+            )
+        }
+
+        let sourceType = try Self.itemType(at: sourceDirectory)
+        if sourceType == .typeSymbolicLink {
+            throw LoadError.zipEntryEscapesSandbox(sourceDirectory.lastPathComponent)
+        }
+        guard sourceType == .typeDirectory else {
+            throw LoadError.ioFailure("source skin is not a directory: '\(sourceDirectory.lastPathComponent)'")
+        }
+
+        let manifestURL = sourceDirectory.appendingPathComponent("skin.json")
+        let manifestType = try? Self.itemType(at: manifestURL)
+        if manifestType == .typeSymbolicLink {
+            throw LoadError.zipEntryEscapesSandbox("skin.json")
+        }
+        guard manifestType == .typeRegular else {
+            throw LoadError.missingManifest
+        }
+
+        var collected: [(relativePath: String, fileURL: URL)] = []
+        var runningTotal = 0
+        try collectArchiveFiles(
+            in: sourceDirectory,
+            root: sourceDirectory,
+            relativePrefix: "",
+            sandbox: sandbox,
+            runningTotal: &runningTotal,
+            into: &collected
+        )
+        collected.sort { $0.relativePath < $1.relativePath }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: archiveURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if FileManager.default.fileExists(atPath: archiveURL.path) {
+                try FileManager.default.removeItem(at: archiveURL)
+            }
+            let archive = try Archive(url: archiveURL, accessMode: .create)
+            for item in collected {
+                let data = try Data(contentsOf: item.fileURL, options: .mappedIfSafe)
+                guard data.count <= self.assetSizeCap else {
+                    throw LoadError.assetTooLarge(path: item.relativePath, bytes: data.count)
+                }
+                try archive.addEntry(
+                    with: item.relativePath,
+                    type: .file,
+                    uncompressedSize: Int64(data.count),
+                    compressionMethod: .deflate
+                ) { position, size in
+                    let start = Int(position)
+                    guard start < data.count else { return Data() }
+                    let end = min(start + size, data.count)
+                    return data.subdata(in: start..<end)
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: archiveURL)
+            throw Self.typedIOError(error)
+        }
+    }
+
     /// SHA-256 of `bundleURL`'s bytes, lowercase hex-encoded. Property 9
     /// (deterministic, byte-sensitive) is verified in tests.
     func contentHash(_ bundleURL: URL) throws -> String {
@@ -366,5 +446,90 @@ final class WampBundleLoader {
             }
         }
         return total
+    }
+
+    private func collectArchiveFiles(
+        in directory: URL,
+        root: URL,
+        relativePrefix: String,
+        sandbox: SkinEngine,
+        runningTotal: inout Int,
+        into collected: inout [(relativePath: String, fileURL: URL)]
+    ) throws {
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } catch {
+            throw LoadError.ioFailure(
+                "could not read skin directory '\(directory.lastPathComponent)': \(error.localizedDescription)"
+            )
+        }
+
+        for entry in entries {
+            let name = entry.lastPathComponent
+            let relativePath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+            let entryType = try Self.itemType(at: entry)
+            if entryType == .typeSymbolicLink {
+                throw LoadError.zipEntryEscapesSandbox(relativePath)
+            }
+            if name.hasPrefix(".") || name == "__MACOSX" {
+                continue
+            }
+
+            switch entryType {
+            case .typeDirectory:
+                do {
+                    try sandbox.assertPathResolvesInside(entry, root: root, originalPath: relativePath)
+                } catch {
+                    throw LoadError.zipEntryEscapesSandbox(relativePath)
+                }
+                try collectArchiveFiles(
+                    in: entry,
+                    root: root,
+                    relativePrefix: relativePath,
+                    sandbox: sandbox,
+                    runningTotal: &runningTotal,
+                    into: &collected
+                )
+            case .typeRegular:
+                do {
+                    try sandbox.validateAssetPath(relativePath)
+                    try sandbox.assertPathResolvesInside(entry, root: root, originalPath: relativePath)
+                } catch {
+                    throw LoadError.zipEntryEscapesSandbox(relativePath)
+                }
+                let attributes: [FileAttributeKey: Any]
+                do {
+                    attributes = try FileManager.default.attributesOfItem(atPath: entry.path)
+                } catch {
+                    throw LoadError.ioFailure("could not inspect '\(relativePath)': \(error.localizedDescription)")
+                }
+                let bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
+                guard bytes <= self.assetSizeCap else {
+                    throw LoadError.assetTooLarge(path: relativePath, bytes: bytes)
+                }
+                runningTotal += bytes
+                guard runningTotal <= self.bundleSizeCap else {
+                    throw LoadError.bundleTooLarge(bytes: runningTotal)
+                }
+                collected.append((relativePath: relativePath, fileURL: entry))
+            default:
+                throw LoadError.zipEntryEscapesSandbox(relativePath)
+            }
+        }
+    }
+
+    private static func itemType(at url: URL) throws -> FileAttributeType {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let type = attributes[.type] as? FileAttributeType else {
+                throw LoadError.ioFailure("could not inspect file type for '\(url.lastPathComponent)'")
+            }
+            return type
+        } catch let loadError as LoadError {
+            throw loadError
+        } catch {
+            throw LoadError.ioFailure(error.localizedDescription)
+        }
     }
 }

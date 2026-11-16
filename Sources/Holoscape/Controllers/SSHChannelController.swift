@@ -51,6 +51,21 @@ class SSHChannelController: NSObject, ChannelController, LocalProcessTerminalVie
 
     var contentView: NSView { terminal.terminalContentView }
 
+    func applyAppearance(_ config: AppearanceConfig) {
+        (terminal.terminalContentView as? HoloscapeTerminalView)?.applyAppearance(config)
+    }
+
+    func applySkinContext(_ skinContext: SkinContext?) {
+        (terminal.terminalContentView as? HoloscapeTerminalView)?.skinContext = skinContext
+    }
+
+    func applyPresentation(skinContext: SkinContext?, appearance: AppearanceConfig) {
+        (terminal.terminalContentView as? HoloscapeTerminalView)?.applyPresentation(
+            skinContext: skinContext,
+            appearance: appearance
+        )
+    }
+
     init(
         id: UUID,
         profile: SessionProfile,

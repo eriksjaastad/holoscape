@@ -2,6 +2,10 @@ import Foundation
 
 enum GitBranchResolver {
     private static let maxAncestorDepth = 64
+    private static let detachedOIDRegex: NSRegularExpression = {
+        // Safe constant regex pattern compiled once at process scope.
+        try! NSRegularExpression(pattern: "^[0-9a-fA-F]{7,40}$")
+    }()
 
     static func currentBranch(containing path: String?) -> String? {
         guard let path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -47,7 +51,8 @@ enum GitBranchResolver {
         }
 
         // Detached HEAD: show the short object id rather than hiding useful git state.
-        if head.range(of: #"^[0-9a-fA-F]{7,40}$"#, options: .regularExpression) != nil {
+        let range = NSRange(head.startIndex..<head.endIndex, in: head)
+        if detachedOIDRegex.firstMatch(in: head, options: [], range: range) != nil {
             return String(head.prefix(7))
         }
 

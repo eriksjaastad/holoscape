@@ -83,28 +83,29 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
         guard panes.count < 4 else { return }
         guard let activePane = panes.first(where: { $0.paneId == activePaneId }) else { return }
 
+        let isFirstSplit = rootSplitView == nil
         let newPane = createPane()
 
-        if panes.count == 1 {
+        if isFirstSplit {
             // First split: wrap in NSSplitView
             activePane.removeFromSuperview()
-
-            let splitView = NSSplitView()
-            splitView.isVertical = isVertical
-            splitView.dividerStyle = .thin
-            splitView.translatesAutoresizingMaskIntoConstraints = false
-
-            splitView.addArrangedSubview(activePane)
-            splitView.addArrangedSubview(newPane)
-
-            addSubview(splitView)
-            NSLayoutConstraint.activate([
-                splitView.topAnchor.constraint(equalTo: topAnchor),
-                splitView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                splitView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                splitView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            ])
+            let splitView = Self.makeSplitView(isVertical: isVertical, arranging: [activePane, newPane])
+            pinToEdges(splitView)
             rootSplitView = splitView
+        } else if let parentSplit = activePane.superview as? NSSplitView {
+            if parentSplit.isVertical == isVertical {
+                if let activeIndex = parentSplit.arrangedSubviews.firstIndex(where: { $0 === activePane }) {
+                    parentSplit.insertArrangedSubview(newPane, at: activeIndex + 1)
+                } else {
+                    parentSplit.addArrangedSubview(newPane)
+                }
+            } else {
+                let activeIndex = parentSplit.arrangedSubviews.firstIndex(where: { $0 === activePane })
+                    ?? parentSplit.arrangedSubviews.count
+                activePane.removeFromSuperview()
+                let nestedSplit = Self.makeSplitView(isVertical: isVertical, arranging: [activePane, newPane])
+                parentSplit.insertArrangedSubview(nestedSplit, at: activeIndex)
+            }
         } else if let rootSplit = rootSplitView {
             // Subsequent splits: add to root
             rootSplit.addArrangedSubview(newPane)
@@ -134,28 +135,72 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
     private func removePane(id: UUID) {
         guard let index = panes.firstIndex(where: { $0.paneId == id }) else { return }
         let pane = panes[index]
+        let parentSplit = pane.superview as? NSSplitView
         pane.removeFromSuperview()
         panes.remove(at: index)
 
         if panes.count == 1 {
             // Return to single pane — remove split view
             let remaining = panes[0]
+            remaining.removeFromSuperview()
             rootSplitView?.removeFromSuperview()
             rootSplitView = nil
-
-            remaining.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(remaining)
-            NSLayoutConstraint.activate([
-                remaining.topAnchor.constraint(equalTo: topAnchor),
-                remaining.bottomAnchor.constraint(equalTo: bottomAnchor),
-                remaining.leadingAnchor.constraint(equalTo: leadingAnchor),
-                remaining.trailingAnchor.constraint(equalTo: trailingAnchor),
-            ])
+            pinToEdges(remaining)
+        } else if let parentSplit {
+            collapseSingleChildSplitIfNeeded(parentSplit)
         }
 
         // Activate first remaining pane
         if let first = panes.first {
             setActivePane(first.paneId)
+        }
+    }
+
+    private static func makeSplitView(isVertical: Bool, arranging subviews: [NSView]) -> NSSplitView {
+        let splitView = NSSplitView()
+        splitView.isVertical = isVertical
+        splitView.dividerStyle = .thin
+        splitView.translatesAutoresizingMaskIntoConstraints = false
+        for view in subviews {
+            splitView.addArrangedSubview(view)
+        }
+        return splitView
+    }
+
+    private func pinToEdges(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: topAnchor),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    private func collapseSingleChildSplitIfNeeded(_ splitView: NSSplitView) {
+        var current: NSSplitView? = splitView
+        while let split = current, split.arrangedSubviews.count == 1 {
+            let survivor = split.arrangedSubviews[0]
+            if split === rootSplitView {
+                if let survivorSplit = survivor as? NSSplitView {
+                    survivorSplit.removeFromSuperview()
+                    split.removeFromSuperview()
+                    pinToEdges(survivorSplit)
+                    rootSplitView = survivorSplit
+                    current = survivorSplit
+                    continue
+                }
+                break
+            }
+            guard let grandParent = split.superview as? NSSplitView,
+                  let idx = grandParent.arrangedSubviews.firstIndex(where: { $0 === split }) else {
+                break
+            }
+            survivor.removeFromSuperview()
+            split.removeFromSuperview()
+            grandParent.insertArrangedSubview(survivor, at: idx)
+            current = grandParent
         }
     }
 

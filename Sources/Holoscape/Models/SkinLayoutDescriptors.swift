@@ -10,10 +10,33 @@ struct SkinLayoutDescriptor: Codable, Equatable, Sendable {
     /// channel/tab vessel and the screen/terminal vessel. When present,
     /// this overrides `seam.thickness`; when `seam` is omitted it creates
     /// a flat spacer of this width.
-    var vesselGap: CGFloat?
-    var channelVessel: ChannelVesselLayoutDescriptor?
-    var screenVessel: ScreenVesselLayoutDescriptor?
-    var seam: SeamLayoutDescriptor?
+    var vesselGap: CGFloat? = nil
+    var channelVessel: ChannelVesselLayoutDescriptor? = nil
+    var screenVessel: ScreenVesselLayoutDescriptor? = nil
+    var seam: SeamLayoutDescriptor? = nil
+    /// Optional top-left coordinate dock rect where detached window controls
+    /// (close, minimize, zoom) should be centered.
+    var windowControlsDock: SkinRect? = nil
+    /// Optional explicit top-left coordinate drag handle rectangles for
+    /// borderless chrome windows.
+    var dragRects: [SkinRect]? = nil
+    /// Optional freeform island definitions for v4 chrome skins. When present,
+    /// vessel layout fields are ignored.
+    var islands: SkinIslandsDescriptor? = nil
+
+    /// Resolves the `vesselGap` authoring alias onto `seam` without changing any
+    /// other descriptor fields.
+    func withNormalizedSeam() -> SkinLayoutDescriptor {
+        guard let vesselGap else { return self }
+        var copy = self
+        if var resolvedSeam = copy.seam {
+            resolvedSeam.thickness = vesselGap
+            copy.seam = resolvedSeam
+        } else {
+            copy.seam = SeamLayoutDescriptor(thickness: vesselGap, style: .flat)
+        }
+        return copy
+    }
 }
 
 struct ChannelVesselLayoutDescriptor: Codable, Equatable, Sendable {
@@ -212,4 +235,53 @@ struct SkinLayoutInsets: Codable, Equatable, Sendable {
     var right: CGFloat
     var bottom: CGFloat
     var left: CGFloat
+}
+
+/// Freeform app-content islands inside a v4 chrome window, allowing skins to
+/// place channels, screen, optional composer, and optional tab bar as separate
+/// regions over transparent chrome canvas rather than a fixed split box.
+struct SkinIslandsDescriptor: Codable, Equatable, Sendable {
+    var channels: IslandDescriptor
+    var screen: IslandDescriptor
+    var composer: IslandDescriptor? = nil
+    var tabs: IslandDescriptor? = nil
+}
+
+/// Geometry and clipping descriptor for one freeform island. Coordinates are
+/// chrome-image top-left logical points (`0..chrome.width × 0..chrome.height`).
+struct IslandDescriptor: Codable, Equatable, Sendable {
+    var rect: SkinRect
+    var corner: CGFloat? = nil
+    var padding: SkinLayoutInsets? = nil
+    var path: [Polygon]? = nil
+    var backdrop: IslandBackdrop? = nil
+}
+
+/// Backdrop treatment requested behind an island's translucent background.
+enum IslandBackdrop: Equatable, Sendable {
+    case blur
+    case unsupported(String)
+}
+
+extension IslandBackdrop: Codable {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "blur":
+            self = .blur
+        default:
+            self = .unsupported(raw)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .blur:
+            try container.encode("blur")
+        case .unsupported(let raw):
+            try container.encode(raw)
+        }
+    }
 }

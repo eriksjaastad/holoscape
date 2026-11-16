@@ -271,6 +271,44 @@ final class SkinEngineAssetLoadingTests: XCTestCase {
             "sprite animation sheets must be loaded into the same sandboxed image cache passed to ChromeHostView")
     }
 
+    func testLoadImagesLoadsChromeParticleSpriteImages() throws {
+        let particlePath = "assets/particle-spark.png"
+        try writePNG(relPath: particlePath)
+
+        var skin = SkinDefinition()
+        skin.chrome = ChromeDescriptor(
+            mode: .baked,
+            image: "chrome.png",
+            width: 1000,
+            height: 700,
+            interiorRect: SkinRect(x: 40, y: 60, width: 920, height: 580),
+            animations: [
+                ChromeAnimationLayer(
+                    id: "sparks",
+                    kind: .particle,
+                    rect: SkinRect(x: 0, y: 0, width: 120, height: 80),
+                    z: 1,
+                    params: ChromeAnimationLayer.Params(
+                        particle: ParticleParams(
+                            birthRate: 6,
+                            lifetime: 2.0,
+                            velocity: 20,
+                            emissionAngle: 1.5,
+                            emissionRange: 0.4,
+                            color: "#38f2ffff",
+                            scale: 0.6,
+                            image: particlePath
+                        )
+                    )
+                )
+            ]
+        )
+
+        let images = try engine.loadImages(from: tempSkinDir, manifest: skin)
+        XCTAssertNotNil(images[particlePath],
+            "particle animation sprites must be loaded into LoadedSkin.images for ChromeHostView")
+    }
+
     // MARK: - Helpers
 
     /// Write a trivial 1x1 PNG to `tempSkinDir/relPath`. Creates any

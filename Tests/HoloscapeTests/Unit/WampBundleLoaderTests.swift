@@ -116,6 +116,61 @@ final class WampBundleLoaderTests: XCTestCase {
             "Missing-manifest failure must leave the cache root clean")
     }
 
+    // MARK: - Archive export
+
+    func testArchiveDirectoryPackagesNestedAssetsSkipsHiddenDotfilesAndRejectsFailures() throws {
+        let skinDir = bundleStageDir.appendingPathComponent("ExportDir")
+        let assetsDir = skinDir.appendingPathComponent("assets")
+        let macosxDir = skinDir.appendingPathComponent("__MACOSX")
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: macosxDir, withIntermediateDirectories: true)
+        try Data(#"{"version":"4.0","name":"ExportDir"}"#.utf8).write(to: skinDir.appendingPathComponent("skin.json"))
+        try Data("png-bytes".utf8).write(to: assetsDir.appendingPathComponent("chrome.png"))
+        try Data("finder".utf8).write(to: skinDir.appendingPathComponent(".DS_Store"))
+        try Data("finder-meta".utf8).write(to: macosxDir.appendingPathComponent("._chrome.png"))
+
+        let exportedWamp = bundleStageDir.appendingPathComponent("ExportDir.wamp")
+        try loader.archiveDirectory(at: skinDir, to: exportedWamp)
+
+        let extracted = try loader.unzipIfNeeded(bundleURL: exportedWamp)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("skin.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("assets/chrome.png").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extracted.appendingPathComponent(".DS_Store").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("__MACOSX").path))
+
+        let emptyDir = bundleStageDir.appendingPathComponent("NoManifest")
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        let missingOut = bundleStageDir.appendingPathComponent("Missing.wamp")
+        XCTAssertThrowsError(try loader.archiveDirectory(at: emptyDir, to: missingOut)) { error in
+            XCTAssertEqual(error as? WampBundleLoader.LoadError, .missingManifest)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingOut.path))
+
+        let outsideFile = bundleStageDir.appendingPathComponent("outside.txt")
+        try Data("secret".utf8).write(to: outsideFile)
+        try FileManager.default.createSymbolicLink(at: skinDir.appendingPathComponent("leak.txt"), withDestinationURL: outsideFile)
+        let symlinkOut = bundleStageDir.appendingPathComponent("Symlink.wamp")
+        XCTAssertThrowsError(try loader.archiveDirectory(at: skinDir, to: symlinkOut)) { error in
+            XCTAssertEqual(error as? WampBundleLoader.LoadError, .zipEntryEscapesSandbox("leak.txt"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: symlinkOut.path))
+
+        let capDir = bundleStageDir.appendingPathComponent("CapDir")
+        try FileManager.default.createDirectory(at: capDir, withIntermediateDirectories: true)
+        try Data(#"{"version":"4.0"}"#.utf8).write(to: capDir.appendingPathComponent("skin.json"))
+        try Data(count: 64).write(to: capDir.appendingPathComponent("big.bin"))
+        let tinyLoader = WampBundleLoader(cacheRoot: cacheRoot, assetSizeCap: 32, bundleSizeCap: 256)
+        tinyLoader.sandbox = engine
+        let capOut = bundleStageDir.appendingPathComponent("OverCap.wamp")
+        XCTAssertThrowsError(try tinyLoader.archiveDirectory(at: capDir, to: capOut)) { error in
+            guard case .assetTooLarge(let path, _) = error as? WampBundleLoader.LoadError else {
+                return XCTFail("Expected assetTooLarge, got \(error)")
+            }
+            XCTAssertEqual(path, "big.bin")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: capOut.path))
+    }
+
     // MARK: - Sandbox rejection
 
     func testTraversalEntryIsRejected() throws {

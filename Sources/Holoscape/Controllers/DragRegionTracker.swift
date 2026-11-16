@@ -56,6 +56,7 @@ final class DragRegionTracker {
 
     weak var contentView: NSView?
     let regions: [ResolvedDragRegion]
+    private let compiledRegions: [(region: ResolvedDragRegion, sampler: HitRegionSampler)]
 
     /// Test-only: read-only view of installed tracking areas so
     /// `DragRegionTrackerTests.testTeardownRemovesAllTrackingAreas`
@@ -66,6 +67,7 @@ final class DragRegionTracker {
     init(contentView: NSView, regions: [ResolvedDragRegion]) {
         self.contentView = contentView
         self.regions = regions
+        self.compiledRegions = regions.map { ($0, HitRegionSampler(polygons: $0.polygons)) }
     }
 
     /// Install one `NSTrackingArea` per region, covering the region's
@@ -140,9 +142,8 @@ final class DragRegionTracker {
     /// no region does. O(total vertices) worst case — fine for the
     /// skins we expect (PRD §14 budgets 100 µs / 64 vertices).
     private func regionContaining(_ point: CGPoint) -> ResolvedDragRegion? {
-        for region in regions {
-            let sampler = HitRegionSampler(polygons: region.polygons)
-            if sampler.contains(point) { return region }
+        for entry in compiledRegions where entry.sampler.contains(point) {
+            return entry.region
         }
         return nil
     }

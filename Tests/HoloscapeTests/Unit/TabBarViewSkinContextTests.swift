@@ -436,6 +436,57 @@ final class TabBarViewSkinContextTests: XCTestCase {
         surfaces[.tabBarTabActive]?.states = []
         return SkinContext(surfaces: surfaces, reactive: snapshot)
     }
+
+    func testPinnedTabPrefixAndContextMenuDispatch() throws {
+        @MainActor final class ContextMenuDelegate: TabBarViewDelegate {
+            var menuRequestedId: UUID?
+            let returnedMenu = NSMenu(title: "Tab")
+            func tabBarView(_ tabBar: TabBarView, didSelectChannelWithId id: UUID) {}
+            func tabBarView(_ tabBar: TabBarView, contextMenuForChannelWithId id: UUID) -> NSMenu? {
+                menuRequestedId = id
+                return returnedMenu
+            }
+        }
+        @MainActor final class DefaultDelegate: TabBarViewDelegate {
+            func tabBarView(_ tabBar: TabBarView, didSelectChannelWithId id: UUID) {}
+        }
+
+        let pinned = MockChannelController(type: .shell, label: "pinned")
+        let unpinned = MockChannelController(type: .shell, label: "other")
+        let view = TabBarView(frame: NSRect(x: 0, y: 0, width: 400, height: 32))
+        let delegate = ContextMenuDelegate()
+        view.tabDelegate = delegate
+        view.updateTabs(channels: [pinned, unpinned], activeId: pinned.channelId, pinnedIds: [pinned.channelId])
+        view.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(try buttonTitle(for: pinned.channelId, in: view), "\u{1F4CC} pinned")
+        XCTAssertEqual(try buttonTitle(for: unpinned.channelId, in: view), "other")
+        let pinnedBtn = try button(for: pinned.channelId, in: view)
+        XCTAssertEqual(pinnedBtn.accessibilityIdentifier(), "tab-pinned")
+
+        func makeRightClick(at pointInBar: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: view.convert(pointInBar, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        let clickInBar = view.convert(NSPoint(x: pinnedBtn.frame.midX, y: pinnedBtn.frame.midY), from: pinnedBtn.superview)
+        let rightClick = try makeRightClick(at: clickInBar)
+        XCTAssertTrue(pinnedBtn.menu(for: rightClick) === delegate.returnedMenu)
+        XCTAssertEqual(delegate.menuRequestedId, pinned.channelId)
+        delegate.menuRequestedId = nil
+        XCTAssertTrue(view.menu(for: rightClick) === delegate.returnedMenu)
+        XCTAssertEqual(delegate.menuRequestedId, pinned.channelId)
+        XCTAssertNil(view.menu(for: try makeRightClick(at: NSPoint(x: -10, y: -10))))
+
+        let defaultDelegate = DefaultDelegate()
+        view.tabDelegate = defaultDelegate
+        XCTAssertNil(pinnedBtn.menu(for: rightClick))
+
+        view.updateTabs(channels: [pinned, unpinned], activeId: pinned.channelId, pinnedIds: [])
+        XCTAssertEqual(try buttonTitle(for: pinned.channelId, in: view), "pinned")
+    }
 }
 
 // MARK: - Testing hook

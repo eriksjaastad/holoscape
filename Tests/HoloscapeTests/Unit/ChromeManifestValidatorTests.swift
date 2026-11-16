@@ -26,31 +26,30 @@ final class ChromeManifestValidatorTests: XCTestCase {
         heightPx: Int,
         paintedRect: CGRect
     ) -> CGImage {
-        let bytesPerRow = widthPx * 4
-        var pixels = [UInt8](repeating: 0, count: bytesPerRow * heightPx)
-        let xStart = Int(paintedRect.minX)
-        let xEnd = Int(paintedRect.maxX)
-        let yStart = Int(paintedRect.minY)
-        let yEnd = Int(paintedRect.maxY)
-        for y in max(0, yStart)..<min(heightPx, yEnd) {
-            for x in max(0, xStart)..<min(widthPx, xEnd) {
-                let i = y * bytesPerRow + x * 4
-                pixels[i] = 0xFF
-                pixels[i + 1] = 0x44
-                pixels[i + 2] = 0xCC
-                pixels[i + 3] = 0xFF
-            }
-        }
-        let data = Data(pixels)
-        let provider = CGDataProvider(data: data as CFData)!
-        return CGImage(
-            width: widthPx, height: heightPx,
-            bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+        let ctx = CGContext(
+            data: nil,
+            width: widthPx,
+            height: heightPx,
+            bitsPerComponent: 8,
+            bytesPerRow: widthPx * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider,
-            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
+        ctx.setAllowsAntialiasing(false)
+        ctx.setShouldAntialias(false)
+        ctx.clear(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+        let clipped = paintedRect.intersection(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+        if !clipped.isNull && !clipped.isEmpty {
+            ctx.setBlendMode(.copy)
+            ctx.setFillColor(red: 1.0, green: 0x44 / 255.0, blue: 0xCC / 255.0, alpha: 1.0)
+            ctx.fill(CGRect(
+                x: clipped.minX,
+                y: CGFloat(heightPx) - clipped.maxY,
+                width: clipped.width,
+                height: clipped.height
+            ))
+        }
+        return ctx.makeImage()!
     }
 
     /// Opaque RGBA image — no alpha zero pixels, fills every pixel.
@@ -577,5 +576,91 @@ final class ChromeManifestValidatorTests: XCTestCase {
         )
         XCTAssertTrue(result.disabledAnimationIDs.contains("missingImg"),
             "Missing particle image must disable layer (Req 12.6)")
+    }
+
+    // MARK: - Freeform islands layout
+
+    func testValidIslandsManifestPassesEvenBelowLegacyMinimumWidth() {
+        let chrome = ChromeDescriptor(
+            mode: .baked,
+            image: "chrome.png",
+            width: 1000,
+            height: 700,
+            interiorRect: SkinRect(x: 40, y: 60, width: 660, height: 580)
+        )
+        let layout = SkinLayoutDescriptor(
+            islands: SkinIslandsDescriptor(
+                channels: IslandDescriptor(rect: SkinRect(x: 40, y: 60, width: 220, height: 580)),
+                screen: IslandDescriptor(rect: SkinRect(x: 220, y: 60, width: 480, height: 460)),
+                composer: IslandDescriptor(rect: SkinRect(x: 220, y: 536, width: 480, height: 104)),
+                tabs: IslandDescriptor(rect: SkinRect(x: 40, y: 60, width: 220, height: 32))
+            )
+        )
+        let manifest = SkinDefinition(version: "4.0", name: "test", chrome: chrome, layout: layout)
+        let result = ChromeManifestValidator.validate(
+            manifest: manifest,
+            baseImage: makeOpaqueImage(widthPx: 2000, heightPx: 1400),
+            windowShape: nil
+        )
+
+        XCTAssertTrue(result.valid, "Valid islands inside interiorRect must pass even when interiorRect.width < 701: \(result.warningReason ?? "")")
+        XCTAssertNil(result.warningReason)
+    }
+
+    func testIslandsValidationRejectsSubMinimumSizeOrOutOfInteriorBounds() {
+        let chrome = goodChrome()
+        let image = makeOpaqueImage(widthPx: 2000, heightPx: 1400)
+
+        let invalidSpecs: [(String, SkinIslandsDescriptor)] = [
+            ("channels < 220", SkinIslandsDescriptor(
+                channels: IslandDescriptor(rect: SkinRect(x: 40, y: 60, width: 219, height: 500)),
+                screen: IslandDescriptor(rect: SkinRect(x: 280, y: 60, width: 500, height: 500))
+            )),
+            ("screen < 480", SkinIslandsDescriptor(
+                channels: IslandDescriptor(rect: SkinRect(x: 40, y: 60, width: 230, height: 500)),
+                screen: IslandDescriptor(rect: SkinRect(x: 290, y: 60, width: 479, height: 500))
+            )),
+            ("composer < 104", SkinIslandsDescriptor(
+                channels: IslandDescriptor(rect: SkinRect(x: 40, y: 60, width: 230, height: 500)),
+                screen: IslandDescriptor(rect: SkinRect(x: 290, y: 60, width: 520, height: 420)),
+                composer: IslandDescriptor(rect: SkinRect(x: 290, y: 500, width: 520, height: 103))
+            )),
+            ("island outside interiorRect", SkinIslandsDescriptor(
+                channels: IslandDescriptor(rect: SkinRect(x: 10, y: 60, width: 230, height: 500)),
+                screen: IslandDescriptor(rect: SkinRect(x: 290, y: 60, width: 520, height: 500))
+            )),
+        ]
+
+        for (label, islands) in invalidSpecs {
+            let manifest = SkinDefinition(
+                version: "4.0",
+                name: "test",
+                chrome: chrome,
+                layout: SkinLayoutDescriptor(islands: islands)
+            )
+            let result = ChromeManifestValidator.validate(manifest: manifest, baseImage: image, windowShape: nil)
+            XCTAssertFalse(result.valid, "Expected fatal validation failure for \(label)")
+            XCTAssertNotNil(result.warningReason, "Expected diagnostic warningReason for \(label)")
+        }
+    }
+
+    func testIslandsWithLegacyVesselFieldsEmitsNonFatalWarning() {
+        let chrome = goodChrome()
+        let layout = SkinLayoutDescriptor(
+            channelVessel: ChannelVesselLayoutDescriptor(dock: .left, size: 220, capStart: 0, capEnd: 0),
+            islands: SkinIslandsDescriptor(
+                channels: IslandDescriptor(rect: SkinRect(x: 40, y: 60, width: 230, height: 560)),
+                screen: IslandDescriptor(rect: SkinRect(x: 290, y: 60, width: 520, height: 560))
+            )
+        )
+        let manifest = SkinDefinition(version: "4.0", name: "test", chrome: chrome, layout: layout)
+        let result = ChromeManifestValidator.validate(
+            manifest: manifest,
+            baseImage: makeOpaqueImage(widthPx: 2000, heightPx: 1400),
+            windowShape: nil
+        )
+
+        XCTAssertTrue(result.valid, "Coexisting vessel fields with islands must warn, not reject: \(result.warningReason ?? "")")
+        XCTAssertNotNil(result.warningReason)
     }
 }
