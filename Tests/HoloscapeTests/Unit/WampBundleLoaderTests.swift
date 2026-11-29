@@ -126,6 +126,9 @@ final class WampBundleLoaderTests: XCTestCase {
         try FileManager.default.createDirectory(at: macosxDir, withIntermediateDirectories: true)
         try Data(#"{"version":"4.0","name":"ExportDir"}"#.utf8).write(to: skinDir.appendingPathComponent("skin.json"))
         try Data("png-bytes".utf8).write(to: assetsDir.appendingPathComponent("chrome.png"))
+        let hiddenAssetsDir = skinDir.appendingPathComponent(".assets")
+        try FileManager.default.createDirectory(at: hiddenAssetsDir, withIntermediateDirectories: true)
+        try Data("hidden-png".utf8).write(to: hiddenAssetsDir.appendingPathComponent("chrome.png"))
         try Data("finder".utf8).write(to: skinDir.appendingPathComponent(".DS_Store"))
         try Data("finder-meta".utf8).write(to: macosxDir.appendingPathComponent("._chrome.png"))
 
@@ -135,6 +138,7 @@ final class WampBundleLoaderTests: XCTestCase {
         let extracted = try loader.unzipIfNeeded(bundleURL: exportedWamp)
         XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("skin.json").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("assets/chrome.png").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent(".assets/chrome.png").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: extracted.appendingPathComponent(".DS_Store").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("__MACOSX").path))
 

@@ -101,10 +101,41 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
             }
         } else if let parentSplit = activePane.superview as? NSSplitView {
             if parentSplit.isVertical == isVertical {
-                if let activeIndex = parentSplit.arrangedSubviews.firstIndex(where: { $0 === activePane }) {
+                layoutSubtreeIfNeeded()
+                let oldSubviews = parentSplit.arrangedSubviews
+                var spans = oldSubviews.map { parentSplit.isVertical ? $0.frame.width : $0.frame.height }
+                if let activeIndex = oldSubviews.firstIndex(where: { $0 === activePane }) {
+                    let originalSpan = spans[activeIndex]
+                    if originalSpan > 0 {
+                        spans[activeIndex] = originalSpan / 2
+                        spans.insert(originalSpan / 2, at: activeIndex + 1)
+                    } else {
+                        spans.insert(0, at: activeIndex + 1)
+                    }
                     parentSplit.insertArrangedSubview(newPane, at: activeIndex + 1)
                 } else {
+                    if let last = spans.last, last > 0 {
+                        spans[spans.count - 1] = last / 2
+                        spans.append(last / 2)
+                    } else {
+                        spans.append(0)
+                    }
                     parentSplit.addArrangedSubview(newPane)
+                }
+                layoutSubtreeIfNeeded()
+                let totalSpan = parentSplit.isVertical ? parentSplit.bounds.width : parentSplit.bounds.height
+                let dividerThickness = parentSplit.dividerThickness
+                if spans.allSatisfy({ $0 > 0 }) {
+                    var cursor: CGFloat = 0
+                    for index in 0..<max(0, spans.count - 1) {
+                        cursor += spans[index]
+                        parentSplit.setPosition(cursor, ofDividerAt: index)
+                        cursor += dividerThickness
+                    }
+                    layoutSubtreeIfNeeded()
+                } else if totalSpan > 0, parentSplit.arrangedSubviews.count > 1 {
+                    Self.distributeEqualSpans(in: parentSplit)
+                    layoutSubtreeIfNeeded()
                 }
             } else {
                 layoutSubtreeIfNeeded()
@@ -242,11 +273,50 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
 
     /// Export layout for persistence.
     func exportLayout() -> SplitLayoutConfig {
-        let paneConfigs = panes.compactMap { pane -> PaneConfig? in
-            guard let channelId = pane.channelId else { return nil }
-            return PaneConfig(paneId: pane.paneId, channelId: channelId)
+        let rootNode = exportHierarchyNode()
+        let orderedPanes: [PaneConfig]
+        if let rootNode {
+            orderedPanes = Self.flattenPaneConfigs(from: rootNode)
+        } else {
+            orderedPanes = panes.compactMap { pane -> PaneConfig? in
+                guard let channelId = pane.channelId else { return nil }
+                return PaneConfig(paneId: pane.paneId, channelId: channelId)
+            }
         }
-        return SplitLayoutConfig(panes: paneConfigs, activePaneId: activePaneId)
+        return SplitLayoutConfig(panes: orderedPanes, activePaneId: activePaneId, rootNode: rootNode)
+    }
+
+    private func exportHierarchyNode() -> SplitLayoutNode? {
+        if let rootSplitView {
+            return exportNode(for: rootSplitView)
+        }
+        guard let singlePane = panes.first, let channelId = singlePane.channelId else {
+            return nil
+        }
+        return .pane(PaneConfig(paneId: singlePane.paneId, channelId: channelId))
+    }
+
+    private func exportNode(for view: NSView) -> SplitLayoutNode? {
+        if let pane = view as? SplitPaneView {
+            guard let channelId = pane.channelId else { return nil }
+            return .pane(PaneConfig(paneId: pane.paneId, channelId: channelId))
+        }
+        if let split = view as? NSSplitView {
+            let children = split.arrangedSubviews.compactMap { exportNode(for: $0) }
+            if children.isEmpty { return nil }
+            if children.count == 1 { return children[0] }
+            return .split(isVertical: split.isVertical, children: children)
+        }
+        return nil
+    }
+
+    private static func flattenPaneConfigs(from node: SplitLayoutNode) -> [PaneConfig] {
+        switch node {
+        case .pane(let config):
+            return [config]
+        case .split(_, let children):
+            return children.flatMap { flattenPaneConfigs(from: $0) }
+        }
     }
 
     /// Restore the persisted panes whose channels are still available.
@@ -260,11 +330,19 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
         compiledShader: CompiledShader? = nil,
         contentForChannel: (UUID) -> NSView?
     ) -> Bool {
+        let candidateConfigs: [PaneConfig]
+        if let rootNode = layout.rootNode {
+            let treeConfigs = Self.flattenPaneConfigs(from: rootNode)
+            candidateConfigs = treeConfigs.isEmpty ? layout.panes : treeConfigs
+        } else {
+            candidateConfigs = layout.panes
+        }
+
         var restored: [(config: PaneConfig, content: NSView)] = []
         var paneIDs: Set<UUID> = []
         var channelIDs: Set<UUID> = []
 
-        for config in layout.panes where restored.count < 4 {
+        for config in candidateConfigs where restored.count < 4 {
             guard let content = contentForChannel(config.channelId),
                   !paneIDs.contains(config.paneId),
                   !channelIDs.contains(config.channelId) else { continue }
@@ -275,12 +353,27 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
         guard !restored.isEmpty else { return false }
 
         clearContent()
+        var panesByID: [UUID: SplitPaneView] = [:]
         for entry in restored {
             let pane = createPane(id: entry.config.paneId)
             pane.channelId = entry.config.channelId
             pane.showContent(entry.content, compiledShader: compiledShader)
+            panesByID[entry.config.paneId] = pane
         }
-        installPaneHierarchy()
+
+        if let rootNode = layout.rootNode,
+           let prunedNode = Self.pruneNode(rootNode, validPaneIDs: paneIDs),
+           restored.count > 1,
+           let rootView = buildViewTree(from: prunedNode, panesByID: panesByID) as? NSSplitView {
+            rootView.frame = bounds
+            pinToEdges(rootView)
+            rootSplitView = rootView
+            layoutSubtreeIfNeeded()
+            Self.distributeTreeSpansRecursively(in: rootView)
+            layoutSubtreeIfNeeded()
+        } else {
+            installPaneHierarchy()
+        }
 
         let restoredPaneIDs = Set(restored.map { $0.config.paneId })
         setActivePane(
@@ -288,6 +381,56 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
                 ?? restored[0].config.paneId
         )
         return true
+    }
+
+    private static func pruneNode(_ node: SplitLayoutNode, validPaneIDs: Set<UUID>) -> SplitLayoutNode? {
+        switch node {
+        case .pane(let config):
+            return validPaneIDs.contains(config.paneId) ? .pane(config) : nil
+        case .split(let isVertical, let children):
+            let kept = children.compactMap { pruneNode($0, validPaneIDs: validPaneIDs) }
+            if kept.isEmpty { return nil }
+            if kept.count == 1 { return kept[0] }
+            return .split(isVertical: isVertical, children: kept)
+        }
+    }
+
+    private func buildViewTree(from node: SplitLayoutNode, panesByID: [UUID: SplitPaneView]) -> NSView? {
+        switch node {
+        case .pane(let config):
+            return panesByID[config.paneId]
+        case .split(let isVertical, let children):
+            let childViews = children.compactMap { buildViewTree(from: $0, panesByID: panesByID) }
+            if childViews.isEmpty { return nil }
+            if childViews.count == 1 { return childViews[0] }
+            return Self.makeSplitView(isVertical: isVertical, arranging: childViews)
+        }
+    }
+
+    private static func distributeEqualSpans(in splitView: NSSplitView) {
+        let count = splitView.arrangedSubviews.count
+        guard count > 1 else { return }
+        let total = splitView.isVertical ? splitView.bounds.width : splitView.bounds.height
+        let dividerThickness = splitView.dividerThickness
+        let available = max(0, total - dividerThickness * CGFloat(count - 1))
+        guard available > 0 else { return }
+        let unit = available / CGFloat(count)
+        var cursor: CGFloat = 0
+        for index in 0..<(count - 1) {
+            cursor += unit
+            splitView.setPosition(cursor, ofDividerAt: index)
+            cursor += dividerThickness
+        }
+    }
+
+    private static func distributeTreeSpansRecursively(in splitView: NSSplitView) {
+        distributeEqualSpans(in: splitView)
+        splitView.layoutSubtreeIfNeeded()
+        for child in splitView.arrangedSubviews {
+            if let childSplit = child as? NSSplitView {
+                distributeTreeSpansRecursively(in: childSplit)
+            }
+        }
     }
 
     private func createPane(id: UUID = UUID()) -> SplitPaneView {
@@ -312,21 +455,13 @@ class SplitPaneManager: NSView, SplitPaneViewDelegate {
             return
         }
 
-        let splitView = NSSplitView()
-        splitView.isVertical = true
-        splitView.dividerStyle = .thin
-        splitView.translatesAutoresizingMaskIntoConstraints = false
-        for pane in panes {
-            splitView.addArrangedSubview(pane)
-        }
-        addSubview(splitView)
-        NSLayoutConstraint.activate([
-            splitView.topAnchor.constraint(equalTo: topAnchor),
-            splitView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            splitView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            splitView.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
+        let splitView = Self.makeSplitView(isVertical: true, arranging: panes)
+        splitView.frame = bounds
+        pinToEdges(splitView)
         rootSplitView = splitView
+        layoutSubtreeIfNeeded()
+        Self.distributeEqualSpans(in: splitView)
+        layoutSubtreeIfNeeded()
     }
 
     // MARK: - SplitPaneViewDelegate

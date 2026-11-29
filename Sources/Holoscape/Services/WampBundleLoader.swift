@@ -472,7 +472,7 @@ final class WampBundleLoader {
             if entryType == .typeSymbolicLink {
                 throw LoadError.zipEntryEscapesSandbox(relativePath)
             }
-            if name.hasPrefix(".") || name == "__MACOSX" {
+            if Self.isExcludedFinderMetadata(name) {
                 continue
             }
 
@@ -517,6 +517,15 @@ final class WampBundleLoader {
                 throw LoadError.zipEntryEscapesSandbox(relativePath)
             }
         }
+    }
+
+    private static func isExcludedFinderMetadata(_ name: String) -> Bool {
+        name == ".DS_Store"
+            || name == "__MACOSX"
+            || name.hasPrefix("._")
+            || name == ".Spotlight-V100"
+            || name == ".Trashes"
+            || name == ".fseventsd"
     }
 
     private static func itemType(at url: URL) throws -> FileAttributeType {
