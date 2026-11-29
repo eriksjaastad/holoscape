@@ -290,6 +290,47 @@ final class WampBundleLoaderTests: XCTestCase {
         }
     }
 
+    func testAssetWhoseHeaderUnderstatesItsSizeIsRejected() throws {
+        let tinyLoader = WampBundleLoader(
+            cacheRoot: cacheRoot,
+            assetSizeCap: 1024,
+            bundleSizeCap: 1024 * 1024
+        )
+        tinyLoader.sandbox = engine
+
+        // A deflated 8 KB entry whose local and central headers claim 16 bytes.
+        let bomb = Data(count: 8192)
+        let url = bundleStageDir.appendingPathComponent("bomb.wamp")
+        let archive = try Archive(url: url, accessMode: .create)
+        for (path, data) in [("skin.json", Data(#"{"version":"3.0"}"#.utf8)), ("assets/bomb.bin", bomb)] {
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count),
+                                 compressionMethod: .deflate) { position, size in
+                data.subdata(in: Int(position)..<min(Int(position) + size, data.count))
+            }
+        }
+        var bytes = try Data(contentsOf: url)
+        let realSize = withUnsafeBytes(of: UInt32(bomb.count).littleEndian, Array.init)
+        let fakeSize = withUnsafeBytes(of: UInt32(16).littleEndian, Array.init)
+        for (signature, sizeOffset) in [(UInt32(0x04034b50), 22), (UInt32(0x02014b50), 24)] {
+            let sig = withUnsafeBytes(of: signature.littleEndian, Array.init)
+            var index = bytes.startIndex
+            while let range = bytes[index...].firstRange(of: sig) {
+                let field = (range.lowerBound + sizeOffset)..<(range.lowerBound + sizeOffset + 4)
+                if Array(bytes[field]) == realSize { bytes.replaceSubrange(field, with: fakeSize) }
+                index = range.upperBound
+            }
+        }
+        try bytes.write(to: url)
+
+        XCTAssertThrowsError(try tinyLoader.unzipIfNeeded(bundleURL: url)) { error in
+            guard case .assetTooLarge(let path, let bytes) = error as? WampBundleLoader.LoadError else {
+                return XCTFail("Expected assetTooLarge, got \(error)")
+            }
+            XCTAssertEqual(path, "assets/bomb.bin")
+            XCTAssertGreaterThan(bytes, 1024)
+        }
+    }
+
     // MARK: - Unwired sandbox regression
 
     /// A loader constructed without a sandbox (or whose sandbox is

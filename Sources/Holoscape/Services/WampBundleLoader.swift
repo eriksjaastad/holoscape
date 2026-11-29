@@ -339,10 +339,8 @@ final class WampBundleLoader {
     // MARK: - Private extraction
 
     /// Iterate archive entries once, validating each path through the
-    /// SkinEngine sandbox and enforcing size caps BEFORE writing any
-    /// bytes. ZIPFoundation's `Archive` is an Iterator-style type so we
-    /// can read entry metadata (path, uncompressed size) without
-    /// touching file-system state.
+    /// SkinEngine sandbox before writing it and enforcing the size caps
+    /// on the bytes actually inflated while it is written.
     ///
     /// Refuses to run if `sandbox` is nil. `try sandbox?.validate(_:)`
     /// in Swift is a silent no-op when the optional is nil — so without
@@ -386,34 +384,44 @@ final class WampBundleLoader {
                 throw LoadError.zipEntryEscapesSandbox(entry.path)
             }
 
-            // 2. Per-asset size cap.
-            let assetBytes = Int(entry.uncompressedSize)
-            guard assetBytes <= self.assetSizeCap else {
-                throw LoadError.assetTooLarge(path: entry.path, bytes: assetBytes)
-            }
-
-            // 3. Running-total size cap — must include THIS entry's size
-            //    so a single benign-looking entry can't push us over.
-            runningTotal += assetBytes
-            guard runningTotal <= self.bundleSizeCap else {
-                throw LoadError.bundleTooLarge(bytes: runningTotal)
-            }
-
-            // 4. Compute target file URL and create its parent directory.
+            // 2. Create the target file and its parent directory.
             let destination = subdir.appendingPathComponent(entry.path)
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-
-            // 5. Extract the entry's bytes.
-            do {
-                _ = try archive.extract(entry, to: destination)
-            } catch {
-                throw LoadError.ioFailure("extraction failed for '\(entry.path)': \(error.localizedDescription)")
+            guard FileManager.default.createFile(atPath: destination.path, contents: nil),
+                  let handle = FileHandle(forWritingAtPath: destination.path) else {
+                throw LoadError.ioFailure("could not create '\(entry.path)' in the skin cache")
             }
 
-            // 6. Symlink-resolve gate: after the file is on disk, verify
+            // 3. Extract, enforcing both size caps on the bytes actually
+            //    inflated. The header's `uncompressedSize` is written by
+            //    whoever made the archive, so a deflate bomb that claims
+            //    1 KB must still stop at the cap instead of filling the disk.
+            var assetBytes = 0
+            do {
+                _ = try archive.extract(entry) { chunk in
+                    assetBytes += chunk.count
+                    guard assetBytes <= self.assetSizeCap else {
+                        throw LoadError.assetTooLarge(path: entry.path, bytes: assetBytes)
+                    }
+                    guard runningTotal + assetBytes <= self.bundleSizeCap else {
+                        throw LoadError.bundleTooLarge(bytes: runningTotal + assetBytes)
+                    }
+                    try handle.write(contentsOf: chunk)
+                }
+                try handle.close()
+            } catch {
+                // Already failing; the caller removes the partial subdir,
+                // so a second error from closing adds nothing.
+                try? handle.close()
+                if let loadError = error as? LoadError { throw loadError }
+                throw LoadError.ioFailure("extraction failed for '\(entry.path)': \(error.localizedDescription)")
+            }
+            runningTotal += assetBytes
+
+            // 4. Symlink-resolve gate: after the file is on disk, verify
             //    its resolved path stays inside the cache subdirectory.
             //    Catches a smuggled symlink whose string path looks
             //    clean but whose target escapes.
