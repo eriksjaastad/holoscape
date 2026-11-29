@@ -3,6 +3,13 @@ import AppKit
 @MainActor
 protocol TabBarViewDelegate: AnyObject {
     func tabBarView(_ tabBar: TabBarView, didSelectChannelWithId id: UUID)
+    func tabBarView(_ tabBar: TabBarView, contextMenuForChannelWithId id: UUID) -> NSMenu?
+}
+
+extension TabBarViewDelegate {
+    func tabBarView(_ tabBar: TabBarView, contextMenuForChannelWithId id: UUID) -> NSMenu? {
+        nil
+    }
 }
 
 @MainActor
@@ -27,13 +34,8 @@ class TabBarView: NSView {
     private let scrollView = NSScrollView()
     private let contentView = NSView()
     private var tabButtons: [UUID: NSButton] = [:]
-    /// Tracking areas owned by the tab bar. One per button, re-built
-    /// whenever `updateTabs` creates or removes buttons. Stored on the
-    /// owning NSButton, but we retain references here so `teardown`
-    /// can remove them when a button is retired (and so tests can
-    /// inspect the per-button count).
-    private var tabTrackingAreas: [UUID: NSTrackingArea] = [:]
     private var activeChannelId: UUID?
+    private var pinnedChannelIds: Set<UUID> = []
     private var notifications: [UUID: String] = [:]
     private var tabNotificationTypes: [UUID: String] = [:]
     private var staleInteractionIds: Set<UUID> = []
@@ -56,6 +58,7 @@ class TabBarView: NSView {
     private let tabHeight: CGFloat = 32
     private let tabPadding: CGFloat = 8
     private let tabSpacing: CGFloat = 4
+    private var lastLayoutSize: CGSize = .zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -134,50 +137,32 @@ class TabBarView: NSView {
 
     override func layout() {
         super.layout()
-        // Re-apply fills so any gradient sublayers pick up the new
-        // bounds. Cheap when the fill is a solid color (just reassigns
-        // backgroundColor); necessary for gradient and image fills
-        // whose visible rendering depends on the parent layer's size.
-        refreshFromSkin()
+        guard bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
+        // Re-apply container and button layer fills when bounds change so
+        // gradient sublayers and pill-corner clamps track the resized view
+        // without rebuilding tab titles on every layout pass.
+        if let layer {
+            applyFill(.tabBarContainer, to: layer, fallback: Self.barBg)
+        }
+        for (id, button) in tabButtons {
+            applyTabStyle(button, channelId: id)
+        }
+        layoutTabButtons()
     }
 
     /// Apply a surface's full fill (color / gradient / image) to the
-    /// given layer. When no skin is wired OR the resolved fill produces
-    /// nothing visible, paint the hardcoded `fallback` color so the
-    /// pre-skinning look is preserved.
-    ///
-    /// `spriteState` threads through to `SkinContext.applyFill` so
-    /// sprite-sheet fills pick the correct UV cell for the caller's
-    /// interactive state. Default `.normal` preserves the pre-Task-11.3
-    /// behavior for any callers that haven't opted into state tracking.
+    /// given layer. When no skin is wired, paints `fallback` (`nil` leaves
+    /// the layer background transparent).
     private func applyFill(
         _ key: SurfaceKey,
         to layer: CALayer,
-        fallback: CGColor,
+        fallback: CGColor? = nil,
         spriteState: SpriteState = .normal,
         snapshot: ReactiveUniformSnapshot? = nil
     ) {
         guard let ctx = skinContext else {
             layer.backgroundColor = fallback
-            return
-        }
-        let resolved = snapshot.map { ctx.currentState(for: key, with: $0) }
-            ?? ctx.currentState(for: key)
-        let backingScale = window?.backingScaleFactor ?? 2.0
-        ctx.applyFill(to: layer, from: resolved, backingScale: backingScale, spriteState: spriteState)
-    }
-
-    /// Apply a surface's fill to a layer, treating a transparent/no-fill
-    /// outcome as "leave the layer alone" (used for `tabBarTabNormal`
-    /// which has no hardcoded fallback — default is transparent).
-    private func applyTransparentFill(
-        _ key: SurfaceKey,
-        to layer: CALayer,
-        spriteState: SpriteState = .normal,
-        snapshot: ReactiveUniformSnapshot? = nil
-    ) {
-        guard let ctx = skinContext else {
-            layer.backgroundColor = nil
             return
         }
         let resolved = snapshot.map { ctx.currentState(for: key, with: $0) }
@@ -208,11 +193,13 @@ class TabBarView: NSView {
         pinnedIds: Set<UUID> = [],
         notifications: [UUID: String] = [:],
         now: Date = Date(),
-        staleThreshold: TimeInterval = 45 * 60
+        staleThreshold: TimeInterval = 45 * 60,
+        resolvedLabels: [UUID: String]? = nil
     ) {
         activeChannelId = activeId
+        pinnedChannelIds = pinnedIds
         tabOrder = channels.map(\.channelId)
-        resolvedDisplayLabels = ChannelDisplayLabelResolver.labels(for: channels)
+        resolvedDisplayLabels = resolvedLabels ?? ChannelDisplayLabelResolver.labels(for: channels)
         tabChannels = Dictionary(uniqueKeysWithValues: channels.map { ($0.channelId, $0) })
         self.notifications = notifications
         self.tabNotificationTypes = Dictionary(
@@ -301,6 +288,9 @@ class TabBarView: NSView {
         var title = displayLabel(for: channel)
         if let indicator = channel.tabIdentityIndicator {
             title = indicator.tabPrefix + title
+        }
+        if pinnedChannelIds.contains(channel.channelId) {
+            title = "\u{1F4CC} " + title
         }
         if channel.state == .connecting {
             title += " ..."
@@ -416,10 +406,7 @@ class TabBarView: NSView {
     }
 
     /// Apply the correct background fill and text tint for a tab based
-    /// on its current state (active / permission / idle / normal). Each
-    /// branch routes through `applyFill` so gradient/image fills land;
-    /// only the `normal` case uses `applyTransparentFill` because a
-    /// normal tab has no hardcoded fallback (transparent is correct).
+    /// on its current state (active / permission / idle / normal).
     private func applyTabStyle(_ button: NSButton, channelId: UUID) {
         guard let buttonLayer = button.layer else { return }
         let spriteState = spriteState(forTab: channelId)
@@ -427,29 +414,34 @@ class TabBarView: NSView {
         let snapshot = tabSnapshots[channelId]
         let surfaceKey = tabSurfaceKey(channelId: channelId)
 
-        buttonLayer.opacity = 1.0
+        let fallbackColor: CGColor?
+        let layerOpacity: Float
         if notificationType == "permission_prompt" {
-            applyFill(surfaceKey, to: buttonLayer,
-                      fallback: Self.permissionBg, spriteState: spriteState, snapshot: snapshot)
+            fallbackColor = Self.permissionBg
+            layerOpacity = 1.0
         } else if channelId == activeChannelId {
-            applyFill(surfaceKey, to: buttonLayer,
-                      fallback: Self.activeTabBg, spriteState: spriteState, snapshot: snapshot)
+            fallbackColor = Self.activeTabBg
+            layerOpacity = 1.0
         } else if notificationType == "idle_prompt" {
-            applyFill(surfaceKey, to: buttonLayer,
-                      fallback: Self.idleBg, spriteState: spriteState, snapshot: snapshot)
+            fallbackColor = Self.idleBg
+            layerOpacity = 1.0
         } else if let channel = tabChannels[channelId], showsRoutineStaleInteraction(for: channel) {
-            applyTransparentFill(surfaceKey, to: buttonLayer, spriteState: spriteState, snapshot: snapshot)
-            buttonLayer.opacity = 0.70
+            fallbackColor = nil
+            layerOpacity = 0.70
         } else {
-            applyTransparentFill(surfaceKey, to: buttonLayer, spriteState: spriteState, snapshot: snapshot)
+            fallbackColor = nil
+            layerOpacity = 1.0
         }
 
-        button.font = skinContext?.resolvedFont(for: surfaceKey)
-            ?? SkinContext.defaultSurface(for: surfaceKey).font
-            ?? NSFont.systemFont(ofSize: 13, weight: .medium)
+        buttonLayer.opacity = layerOpacity
         if let context = skinContext {
             let resolved = snapshot.map { context.currentState(for: surfaceKey, with: $0) }
                 ?? context.currentState(for: surfaceKey)
+            let backingScale = window?.backingScaleFactor ?? 2.0
+            context.applyFill(to: buttonLayer, from: resolved, backingScale: backingScale, spriteState: spriteState)
+            button.font = context.resolvedFont(for: surfaceKey)
+                ?? resolved.font
+                ?? NSFont.systemFont(ofSize: 13, weight: .medium)
             button.contentTintColor = resolved.text.color
             context.applyBorderAndCorner(
                 to: buttonLayer,
@@ -457,6 +449,9 @@ class TabBarView: NSView {
                 clampCornerToHalfHeight: button.bounds.height
             )
         } else {
+            buttonLayer.backgroundColor = fallbackColor
+            button.font = SkinContext.defaultSurface(for: surfaceKey).font
+                ?? NSFont.systemFont(ofSize: 13, weight: .medium)
             button.contentTintColor = notificationType == nil && channelId != activeChannelId
                 ? NSColor.lightGray
                 : NSColor.white
@@ -540,6 +535,20 @@ class TabBarView: NSView {
         guard let button = tabButtons[channelId] else { return }
         applyTabStyle(button, channelId: channelId)
     }
+
+    func contextMenu(forChannelWithId channelId: UUID) -> NSMenu? {
+        tabDelegate?.tabBarView(self, contextMenuForChannelWithId: channelId)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        for (channelId, button) in tabButtons where button.frame.contains(convert(point, to: button.superview ?? self)) {
+            if let menu = contextMenu(forChannelWithId: channelId) {
+                return menu
+            }
+        }
+        return super.menu(for: event)
+    }
 }
 
 /// Amplify Task 11.3 — NSButton subclass that captures
@@ -575,5 +584,12 @@ final class TabButton: HoverTrackingButton {
         // state here rather than relying on a separate mouseUp call
         // (AppKit's tracking loop swallows mouseUp internally).
         if let id = channelId { tabBar?.handleTabButtonMouseUp(id) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        if let id = channelId, let menu = tabBar?.contextMenu(forChannelWithId: id) {
+            return menu
+        }
+        return super.menu(for: event)
     }
 }

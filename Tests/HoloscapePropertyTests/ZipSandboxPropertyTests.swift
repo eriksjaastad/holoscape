@@ -106,7 +106,7 @@ final class ZipSandboxPropertyTests: XCTestCase {
 
     // MARK: - Property 3
 
-    func testAssetsOverCapAreRejectedBeforeWrite() {
+    func testAssetsOverCapAreRejected() {
         // Bound generator to 1..1024 bytes past the test-loader's cap
         // of 4 KB. Exercises the rejection-path boundary without
         // writing MB of data per property iteration.

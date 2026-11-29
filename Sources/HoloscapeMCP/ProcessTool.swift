@@ -392,6 +392,12 @@ private func writeProcessToolStatus(_ status: String, to path: String) {
     }
 }
 
+private func setProcessToolCloseOnExec(_ descriptor: Int32) {
+    let flags = fcntl(descriptor, F_GETFD)
+    guard flags != -1 else { return }
+    _ = fcntl(descriptor, F_SETFD, flags | FD_CLOEXEC)
+}
+
 private func spawnProcessToolShell(command: String, processGroupID: pid_t) throws -> pid_t {
     var fileActions: posix_spawn_file_actions_t?
     var attributes: posix_spawnattr_t?
@@ -411,7 +417,9 @@ private func spawnProcessToolShell(command: String, processGroupID: pid_t) throw
         O_RDONLY,
         0
     ) == 0,
-    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) == 0,
+    posix_spawn_file_actions_addinherit_np(&fileActions, STDOUT_FILENO) == 0,
+    posix_spawn_file_actions_addinherit_np(&fileActions, STDERR_FILENO) == 0,
+    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0,
     posix_spawnattr_setpgroup(&attributes, processGroupID) == 0 else {
         throw ProcessToolError.launchFailed("Could not configure shell process group")
     }
@@ -449,13 +457,21 @@ private func spawnProcessToolShell(command: String, processGroupID: pid_t) throw
 /// process group. The timeout controller keeps this child waitable until cleanup
 /// signals are sent, so its PID cannot be reused as an unrelated group ID.
 private func spawnProcessToolGroupLeader(command: String, statusPath: String) throws -> pid_t {
+    var fileActions: posix_spawn_file_actions_t?
     var attributes: posix_spawnattr_t?
-    guard posix_spawnattr_init(&attributes) == 0 else {
+    guard posix_spawn_file_actions_init(&fileActions) == 0,
+          posix_spawnattr_init(&attributes) == 0 else {
         throw ProcessToolError.launchFailed("Could not initialize group leader launch attributes")
     }
-    defer { posix_spawnattr_destroy(&attributes) }
+    defer {
+        posix_spawn_file_actions_destroy(&fileActions)
+        posix_spawnattr_destroy(&attributes)
+    }
 
-    guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) == 0,
+    guard posix_spawn_file_actions_addinherit_np(&fileActions, STDIN_FILENO) == 0,
+          posix_spawn_file_actions_addinherit_np(&fileActions, STDOUT_FILENO) == 0,
+          posix_spawn_file_actions_addinherit_np(&fileActions, STDERR_FILENO) == 0,
+          posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0,
           posix_spawnattr_setpgroup(&attributes, 0) == 0 else {
         throw ProcessToolError.launchFailed("Could not configure group leader process group")
     }
@@ -477,7 +493,7 @@ private func spawnProcessToolGroupLeader(command: String, statusPath: String) th
                         posix_spawn(
                             &spawnedPID,
                             executablePointer,
-                            nil,
+                            &fileActions,
                             &attributes,
                             buffer.baseAddress!,
                             environ
@@ -1205,6 +1221,10 @@ func runProcessTool(
     let stdoutPipe = Pipe()
     let stderrPipe = Pipe()
     let cancellationPipe = Pipe()
+    for pipe in [stdoutPipe, stderrPipe, cancellationPipe] {
+        setProcessToolCloseOnExec(pipe.fileHandleForReading.fileDescriptor)
+        setProcessToolCloseOnExec(pipe.fileHandleForWriting.fileDescriptor)
+    }
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
     process.standardInput = cancellationPipe

@@ -205,6 +205,21 @@ final class BundledSkinTests: XCTestCase {
         XCTAssertEqual(sidecar?.stretchY, [4, 12])
     }
 
+    func testLoadSkinResolvesBundledWampArchive() throws {
+        let wampResource = try XCTUnwrap(Bundle.module.url(
+            forResource: "HoloscapeSynthwave",
+            withExtension: "wamp",
+            subdirectory: "Skins"
+        ))
+        try FileManager.default.copyItem(
+            at: wampResource,
+            to: bundledSkins.appendingPathComponent("HoloscapeSynthwave.wamp")
+        )
+        let engine = SkinEngine()
+        let loaded = try XCTUnwrap(engine.loadSkin(named: "HoloscapeSynthwave"))
+        XCTAssertEqual(loaded.name, "Holoscape Synthwave")
+    }
+
     // MARK: - Helpers
 
     nonisolated private func writeSkin(

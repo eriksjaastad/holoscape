@@ -177,6 +177,86 @@ final class WampBundleLoader {
         return subdir
     }
 
+    /// Extract a ZIP-backed skin archive (`.wamp` or `.zip`) into `destination`,
+    /// reusing every sandbox path check, symlink gate, non-file skip, and size cap.
+    func extractValidatedArchive(at archiveURL: URL, into destination: URL) throws {
+        do {
+            try extractArchive(at: archiveURL, into: destination)
+        } catch {
+            throw Self.typedIOError(error)
+        }
+    }
+
+    /// Package a directory-layout skin into a portable `.wamp` ZIP archive,
+    /// enforcing sandbox path rules, symlink rejection, manifest presence, and size caps.
+    internal func archiveDirectory(at sourceDirectory: URL, to archiveURL: URL) throws {
+        guard let sandbox = self.sandbox else {
+            throw LoadError.ioFailure(
+                "sandbox not configured — refusing to archive; SkinEngine must set loader.sandbox"
+            )
+        }
+
+        let sourceType = try Self.itemType(at: sourceDirectory)
+        if sourceType == .typeSymbolicLink {
+            throw LoadError.zipEntryEscapesSandbox(sourceDirectory.lastPathComponent)
+        }
+        guard sourceType == .typeDirectory else {
+            throw LoadError.ioFailure("source skin is not a directory: '\(sourceDirectory.lastPathComponent)'")
+        }
+
+        let manifestURL = sourceDirectory.appendingPathComponent("skin.json")
+        let manifestType = try? Self.itemType(at: manifestURL)
+        if manifestType == .typeSymbolicLink {
+            throw LoadError.zipEntryEscapesSandbox("skin.json")
+        }
+        guard manifestType == .typeRegular else {
+            throw LoadError.missingManifest
+        }
+
+        var collected: [(relativePath: String, fileURL: URL)] = []
+        var runningTotal = 0
+        try collectArchiveFiles(
+            in: sourceDirectory,
+            root: sourceDirectory,
+            relativePrefix: "",
+            sandbox: sandbox,
+            runningTotal: &runningTotal,
+            into: &collected
+        )
+        collected.sort { $0.relativePath < $1.relativePath }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: archiveURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if FileManager.default.fileExists(atPath: archiveURL.path) {
+                try FileManager.default.removeItem(at: archiveURL)
+            }
+            let archive = try Archive(url: archiveURL, accessMode: .create)
+            for item in collected {
+                let data = try Data(contentsOf: item.fileURL, options: .mappedIfSafe)
+                guard data.count <= self.assetSizeCap else {
+                    throw LoadError.assetTooLarge(path: item.relativePath, bytes: data.count)
+                }
+                try archive.addEntry(
+                    with: item.relativePath,
+                    type: .file,
+                    uncompressedSize: Int64(data.count),
+                    compressionMethod: .deflate
+                ) { position, size in
+                    let start = Int(position)
+                    guard start < data.count else { return Data() }
+                    let end = min(start + size, data.count)
+                    return data.subdata(in: start..<end)
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: archiveURL)
+            throw Self.typedIOError(error)
+        }
+    }
+
     /// SHA-256 of `bundleURL`'s bytes, lowercase hex-encoded. Property 9
     /// (deterministic, byte-sensitive) is verified in tests.
     func contentHash(_ bundleURL: URL) throws -> String {
@@ -259,10 +339,8 @@ final class WampBundleLoader {
     // MARK: - Private extraction
 
     /// Iterate archive entries once, validating each path through the
-    /// SkinEngine sandbox and enforcing size caps BEFORE writing any
-    /// bytes. ZIPFoundation's `Archive` is an Iterator-style type so we
-    /// can read entry metadata (path, uncompressed size) without
-    /// touching file-system state.
+    /// SkinEngine sandbox before writing it and enforcing the size caps
+    /// on the bytes actually inflated while it is written.
     ///
     /// Refuses to run if `sandbox` is nil. `try sandbox?.validate(_:)`
     /// in Swift is a silent no-op when the optional is nil — so without
@@ -306,34 +384,44 @@ final class WampBundleLoader {
                 throw LoadError.zipEntryEscapesSandbox(entry.path)
             }
 
-            // 2. Per-asset size cap.
-            let assetBytes = Int(entry.uncompressedSize)
-            guard assetBytes <= self.assetSizeCap else {
-                throw LoadError.assetTooLarge(path: entry.path, bytes: assetBytes)
-            }
-
-            // 3. Running-total size cap — must include THIS entry's size
-            //    so a single benign-looking entry can't push us over.
-            runningTotal += assetBytes
-            guard runningTotal <= self.bundleSizeCap else {
-                throw LoadError.bundleTooLarge(bytes: runningTotal)
-            }
-
-            // 4. Compute target file URL and create its parent directory.
+            // 2. Create the target file and its parent directory.
             let destination = subdir.appendingPathComponent(entry.path)
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-
-            // 5. Extract the entry's bytes.
-            do {
-                _ = try archive.extract(entry, to: destination)
-            } catch {
-                throw LoadError.ioFailure("extraction failed for '\(entry.path)': \(error.localizedDescription)")
+            guard FileManager.default.createFile(atPath: destination.path, contents: nil),
+                  let handle = FileHandle(forWritingAtPath: destination.path) else {
+                throw LoadError.ioFailure("could not create '\(entry.path)' in the skin cache")
             }
 
-            // 6. Symlink-resolve gate: after the file is on disk, verify
+            // 3. Extract, enforcing both size caps on the bytes actually
+            //    inflated. The header's `uncompressedSize` is written by
+            //    whoever made the archive, so a deflate bomb that claims
+            //    1 KB must still stop at the cap instead of filling the disk.
+            var assetBytes = 0
+            do {
+                _ = try archive.extract(entry) { chunk in
+                    assetBytes += chunk.count
+                    guard assetBytes <= self.assetSizeCap else {
+                        throw LoadError.assetTooLarge(path: entry.path, bytes: assetBytes)
+                    }
+                    guard runningTotal + assetBytes <= self.bundleSizeCap else {
+                        throw LoadError.bundleTooLarge(bytes: runningTotal + assetBytes)
+                    }
+                    try handle.write(contentsOf: chunk)
+                }
+                try handle.close()
+            } catch {
+                // Already failing; the caller removes the partial subdir,
+                // so a second error from closing adds nothing.
+                try? handle.close()
+                if let loadError = error as? LoadError { throw loadError }
+                throw LoadError.ioFailure("extraction failed for '\(entry.path)': \(error.localizedDescription)")
+            }
+            runningTotal += assetBytes
+
+            // 4. Symlink-resolve gate: after the file is on disk, verify
             //    its resolved path stays inside the cache subdirectory.
             //    Catches a smuggled symlink whose string path looks
             //    clean but whose target escapes.
@@ -366,5 +454,99 @@ final class WampBundleLoader {
             }
         }
         return total
+    }
+
+    private func collectArchiveFiles(
+        in directory: URL,
+        root: URL,
+        relativePrefix: String,
+        sandbox: SkinEngine,
+        runningTotal: inout Int,
+        into collected: inout [(relativePath: String, fileURL: URL)]
+    ) throws {
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } catch {
+            throw LoadError.ioFailure(
+                "could not read skin directory '\(directory.lastPathComponent)': \(error.localizedDescription)"
+            )
+        }
+
+        for entry in entries {
+            let name = entry.lastPathComponent
+            let relativePath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+            let entryType = try Self.itemType(at: entry)
+            if entryType == .typeSymbolicLink {
+                throw LoadError.zipEntryEscapesSandbox(relativePath)
+            }
+            if Self.isExcludedFinderMetadata(name) {
+                continue
+            }
+
+            switch entryType {
+            case .typeDirectory:
+                do {
+                    try sandbox.assertPathResolvesInside(entry, root: root, originalPath: relativePath)
+                } catch {
+                    throw LoadError.zipEntryEscapesSandbox(relativePath)
+                }
+                try collectArchiveFiles(
+                    in: entry,
+                    root: root,
+                    relativePrefix: relativePath,
+                    sandbox: sandbox,
+                    runningTotal: &runningTotal,
+                    into: &collected
+                )
+            case .typeRegular:
+                do {
+                    try sandbox.validateAssetPath(relativePath)
+                    try sandbox.assertPathResolvesInside(entry, root: root, originalPath: relativePath)
+                } catch {
+                    throw LoadError.zipEntryEscapesSandbox(relativePath)
+                }
+                let attributes: [FileAttributeKey: Any]
+                do {
+                    attributes = try FileManager.default.attributesOfItem(atPath: entry.path)
+                } catch {
+                    throw LoadError.ioFailure("could not inspect '\(relativePath)': \(error.localizedDescription)")
+                }
+                let bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
+                guard bytes <= self.assetSizeCap else {
+                    throw LoadError.assetTooLarge(path: relativePath, bytes: bytes)
+                }
+                runningTotal += bytes
+                guard runningTotal <= self.bundleSizeCap else {
+                    throw LoadError.bundleTooLarge(bytes: runningTotal)
+                }
+                collected.append((relativePath: relativePath, fileURL: entry))
+            default:
+                throw LoadError.zipEntryEscapesSandbox(relativePath)
+            }
+        }
+    }
+
+    private static func isExcludedFinderMetadata(_ name: String) -> Bool {
+        name == ".DS_Store"
+            || name == "__MACOSX"
+            || name.hasPrefix("._")
+            || name == ".Spotlight-V100"
+            || name == ".Trashes"
+            || name == ".fseventsd"
+    }
+
+    private static func itemType(at url: URL) throws -> FileAttributeType {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let type = attributes[.type] as? FileAttributeType else {
+                throw LoadError.ioFailure("could not inspect file type for '\(url.lastPathComponent)'")
+            }
+            return type
+        } catch let loadError as LoadError {
+            throw loadError
+        } catch {
+            throw LoadError.ioFailure(error.localizedDescription)
+        }
     }
 }

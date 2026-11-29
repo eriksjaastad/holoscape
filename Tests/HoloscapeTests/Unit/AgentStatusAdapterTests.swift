@@ -52,4 +52,30 @@ final class AgentStatusAdapterTests: XCTestCase {
     func testUnknownEventIsIgnoredRatherThanInventingState() {
         XCTAssertNil(AgentStatusAdapter().persistentState(tool: "codex", event: "surprised"))
     }
+
+    func testClawedClientDetectionAcrossIndicatorAdapterAndOutputDetector() throws {
+        XCTAssertEqual(ChannelTabIdentityIndicator.detect(from: ["claude"]), .claude)
+        XCTAssertEqual(ChannelTabIdentityIndicator.detect(from: ["clawed"]), .clawed)
+        XCTAssertEqual(ChannelTabIdentityIndicator.detect(from: ["openclaw"]), .clawed)
+        XCTAssertEqual(ChannelTabIdentityIndicator.detect(from: ["codex"]), .codex)
+
+        let adapted = try XCTUnwrap(AgentStatusAdapter().persistentState(
+            tool: "clawed",
+            event: "awaiting_approval"
+        ))
+        XCTAssertEqual(adapted.kind, .needsApproval)
+        XCTAssertEqual(adapted.reason, "clawed:needs-approval")
+
+        let detected = try XCTUnwrap(TerminalOutputStatusDetector.persistentState(fromLastLines: [
+            "Clawed wants to run a command:",
+            "$ rm -rf build",
+            "Allow this command?",
+            "1. Yes",
+            "2. Yes, and don't ask again",
+            "3. No"
+        ]))
+        XCTAssertEqual(detected.kind, .needsApproval)
+        XCTAssertEqual(detected.source, .terminalOutput)
+        XCTAssertEqual(detected.reason, "Clawed awaiting approval")
+    }
 }

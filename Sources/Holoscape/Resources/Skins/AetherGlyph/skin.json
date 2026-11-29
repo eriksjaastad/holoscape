@@ -1,0 +1,676 @@
+{
+  "version": "4.0",
+  "name": "AetherGlyph",
+  "author": "Holoscape Skinsmith",
+  "description": "Hex astrolabe floating holographic rig with cut-away corners, heavy smoked-glass hexagonal screen prism, right-docked crystalline channels blade, detached lower diamond composer pod, counter-rotating astrolabe medallion, and custom diamond-rune particles.",
+  "windowBackground": "#060b10c4",
+  "titleBarBackground": "#0a161cbd",
+  "sidebarBackground": "#070f14bd",
+  "tabActiveColor": "#102d33cc",
+  "tabInactiveColor": "#081217b8",
+  "textForeground": "#e5fcf9",
+  "ansiColors": [
+    "#060b10",
+    "#ff6b7a",
+    "#3ef7e8",
+    "#f7c548",
+    "#47b8ff",
+    "#b085ff",
+    "#2ce6d0",
+    "#c9ebe7",
+    "#466368",
+    "#ff8c98",
+    "#7fffef",
+    "#ffdc7d",
+    "#7bcfff",
+    "#caadff",
+    "#6cf5e6",
+    "#f2fffd"
+  ],
+  "chrome": {
+    "mode": "baked",
+    "image": "assets/chrome@2x.png",
+    "imageOpaque": "assets/chrome-opaque@2x.png",
+    "width": 1080,
+    "height": 760,
+    "interiorRect": {
+      "x": 80,
+      "y": 88,
+      "width": 972,
+      "height": 630
+    },
+    "animations": [
+      {
+        "id": "medallion-amber-bloom",
+        "kind": "shader",
+        "rect": {
+          "x": 360,
+          "y": 12,
+          "width": 144,
+          "height": 52
+        },
+        "z": 1,
+        "params": {
+          "shader": {
+            "preset": "glow",
+            "color": "#f7c548",
+            "intensity": 0.32,
+            "hz": 0.48
+          }
+        }
+      },
+      {
+        "id": "crown-teal-bloom",
+        "kind": "shader",
+        "rect": {
+          "x": 808,
+          "y": 66,
+          "width": 170,
+          "height": 42
+        },
+        "z": 1,
+        "phaseOffset": 0.4,
+        "params": {
+          "shader": {
+            "preset": "glow",
+            "color": "#3ef7e8",
+            "intensity": 0.28,
+            "hz": 0.38
+          }
+        }
+      },
+      {
+        "id": "astral-keel-glow",
+        "kind": "shader",
+        "rect": {
+          "x": 256,
+          "y": 718,
+          "width": 356,
+          "height": 32
+        },
+        "z": 1,
+        "phaseOffset": 0.5,
+        "params": {
+          "shader": {
+            "preset": "glow",
+            "color": "#3ef7e8",
+            "intensity": 0.26,
+            "hz": 0.45
+          }
+        }
+      },
+      {
+        "id": "keel-holo-scanlines",
+        "kind": "shader",
+        "rect": {
+          "x": 280,
+          "y": 722,
+          "width": 308,
+          "height": 22
+        },
+        "z": 1,
+        "params": {
+          "shader": {
+            "preset": "scanlines",
+            "color": "#f7c548",
+            "intensity": 0.08,
+            "hz": 0.35
+          }
+        }
+      },
+      {
+        "id": "aether-medallion",
+        "kind": "spriteAnim",
+        "rect": {
+          "x": 368,
+          "y": 12,
+          "width": 128,
+          "height": 52
+        },
+        "z": 2,
+        "params": {
+          "spriteAnim": {
+            "sheet": "assets/aether-medallion.png",
+            "gridRows": 4,
+            "gridCols": 8,
+            "frameCount": 32,
+            "fps": 18.0,
+            "loop": "loop"
+          }
+        }
+      },
+      {
+        "id": "rune-telemetry-leds",
+        "kind": "ledArray",
+        "rect": {
+          "x": 522,
+          "y": 28,
+          "width": 108,
+          "height": 22
+        },
+        "z": 2,
+        "params": {
+          "ledArray": {
+            "cellSize": 6.0,
+            "palette": [
+              "#0c1a1c",
+              "#3ef7e8",
+              "#231b0a",
+              "#f7c548"
+            ],
+            "pattern": {
+              "phased": {
+                "hz": 9.0
+              }
+            },
+            "cells": [
+              { "x": 10.0, "y": 4.0, "defaultState": 0 },
+              { "x": 10.0, "y": 12.0, "defaultState": 2 },
+              { "x": 30.0, "y": 4.0, "defaultState": 0 },
+              { "x": 30.0, "y": 12.0, "defaultState": 2 },
+              { "x": 50.0, "y": 4.0, "defaultState": 0 },
+              { "x": 50.0, "y": 12.0, "defaultState": 2 },
+              { "x": 70.0, "y": 4.0, "defaultState": 0 },
+              { "x": 70.0, "y": 12.0, "defaultState": 2 },
+              { "x": 90.0, "y": 4.0, "defaultState": 0 },
+              { "x": 90.0, "y": 12.0, "defaultState": 2 }
+            ]
+          }
+        }
+      },
+      {
+        "id": "crown-glyph-sparks",
+        "kind": "particle",
+        "rect": {
+          "x": 814,
+          "y": 68,
+          "width": 158,
+          "height": 40
+        },
+        "z": 3,
+        "params": {
+          "particle": {
+            "birthRate": 8.0,
+            "lifetime": 2.3,
+            "lifetimeRange": 0.6,
+            "velocity": 15.0,
+            "velocityRange": 7.0,
+            "emissionAngle": 3.14159,
+            "emissionRange": 1.0,
+            "color": "#f7c548d8",
+            "scale": 0.36,
+            "scaleRange": 0.14,
+            "image": "assets/rune-glyph.png",
+            "blendMode": "additive",
+            "spin": 0.9,
+            "spinRange": 1.4,
+            "yAcceleration": -4.0,
+            "scaleSpeed": -0.05
+          }
+        }
+      },
+      {
+        "id": "left-halo-runes",
+        "kind": "particle",
+        "rect": {
+          "x": 20,
+          "y": 290,
+          "width": 56,
+          "height": 80
+        },
+        "z": 3,
+        "phaseOffset": 0.9,
+        "params": {
+          "particle": {
+            "birthRate": 7.0,
+            "lifetime": 2.2,
+            "lifetimeRange": 0.6,
+            "velocity": 14.0,
+            "velocityRange": 6.0,
+            "emissionAngle": -1.5708,
+            "emissionRange": 1.1,
+            "color": "#3ef7e8cc",
+            "scale": 0.34,
+            "scaleRange": 0.14,
+            "image": "assets/rune-glyph.png",
+            "blendMode": "additive",
+            "spin": -0.8,
+            "spinRange": 1.3,
+            "yAcceleration": 3.0,
+            "scaleSpeed": -0.05
+          }
+        }
+      }
+    ]
+  },
+  "layout": {
+    "windowControlsDock": {
+      "x": 208,
+      "y": 28,
+      "width": 90,
+      "height": 28
+    },
+    "dragRects": [
+      { "x": 310, "y": 24, "width": 380, "height": 42 },
+      { "x": 830, "y": 80, "width": 144, "height": 30 },
+      { "x": 24, "y": 288, "width": 52, "height": 84 },
+      { "x": 350, "y": 720, "width": 168, "height": 18 }
+    ],
+    "islands": {
+      "channels": {
+        "rect": { "x": 772, "y": 112, "width": 280, "height": 536 },
+        "padding": { "top": 30, "right": 38, "bottom": 30, "left": 28 },
+        "path": [
+          {
+            "points": [
+              { "x": 794, "y": 112 },
+              { "x": 1020, "y": 112 },
+              { "x": 1052, "y": 192 },
+              { "x": 1052, "y": 568 },
+              { "x": 1020, "y": 648 },
+              { "x": 794, "y": 648 },
+              { "x": 772, "y": 568 },
+              { "x": 772, "y": 192 }
+            ]
+          }
+        ]
+      },
+      "screen": {
+        "rect": { "x": 80, "y": 88, "width": 656, "height": 484 },
+        "padding": { "top": 20, "right": 58, "bottom": 20, "left": 94 },
+        "path": [
+          {
+            "points": [
+              { "x": 164, "y": 88 },
+              { "x": 694, "y": 88 },
+              { "x": 736, "y": 330 },
+              { "x": 694, "y": 572 },
+              { "x": 164, "y": 572 },
+              { "x": 80, "y": 330 }
+            ]
+          }
+        ]
+      },
+      "composer": {
+        "rect": { "x": 146, "y": 596, "width": 576, "height": 122 },
+        "padding": { "top": 12, "right": 48, "bottom": 12, "left": 48 },
+        "path": [
+          {
+            "points": [
+              { "x": 184, "y": 596 },
+              { "x": 684, "y": 596 },
+              { "x": 722, "y": 657 },
+              { "x": 684, "y": 718 },
+              { "x": 184, "y": 718 },
+              { "x": 146, "y": 657 }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "surfaces": {
+    "window.background": {
+      "fill": { "kind": "color", "value": "#060b10c4" }
+    },
+    "window.titleBar": {
+      "fill": { "kind": "color", "value": "#0a161cbd" },
+      "border": { "color": "#265a61aa", "width": 1.0 },
+      "text": { "color": "#e5fcf9" }
+    },
+    "terminalContainer.padding": {
+      "fill": { "kind": "color", "value": "#060b10bf" },
+      "corner": 8,
+      "border": { "color": "#1a424799", "width": 1.0 }
+    },
+    "tabBar.container": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "vertical",
+        "stops": [
+          { "offset": 0, "color": "#0c1b22bd" },
+          { "offset": 1, "color": "#071015c4" }
+        ]
+      },
+      "border": { "color": "#214f5499", "width": 1.0 },
+      "corner": 8
+    },
+    "tabBar.tab.active": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "vertical",
+        "stops": [
+          { "offset": 0, "color": "#12383ecc" },
+          { "offset": 1, "color": "#0b2228cc" }
+        ]
+      },
+      "corner": 6,
+      "border": { "color": "#3ef7e8", "width": 1.0 },
+      "text": { "color": "#f2fffd" }
+    },
+    "tabBar.tab.idle": {
+      "fill": { "kind": "color", "value": "#09141ab8" },
+      "corner": 6,
+      "border": { "color": "#1d3d4499", "width": 1.0 },
+      "text": { "color": "#a8d6d2" }
+    },
+    "tabBar.tab.hover": {
+      "fill": { "kind": "color", "value": "#11262baa" },
+      "corner": 6,
+      "border": { "color": "#f7c548", "width": 1.0 },
+      "text": { "color": "#e5fcf9" }
+    },
+    "tabBar.tab.pressed": {
+      "fill": { "kind": "color", "value": "#16333acc" },
+      "corner": 6,
+      "border": { "color": "#3ef7e8", "width": 1.2 },
+      "text": { "color": "#ffffff" }
+    },
+    "tabBar.tab.permission": {
+      "fill": { "kind": "color", "value": "#3f2e12cc" },
+      "corner": 6,
+      "border": { "color": "#f7c548", "width": 1.5 },
+      "text": { "color": "#fff5d6" }
+    },
+    "tabBar.tab.unreadMarker": {
+      "fill": { "kind": "color", "value": "#3ef7e8" },
+      "corner": 4
+    },
+    "tabBar.tab.normal": {
+      "fill": { "kind": "color", "value": "#0b181fb8" },
+      "corner": 6,
+      "border": { "color": "#3ef7e888", "width": 1.0 },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#3ef7e8", "width": 1.2 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#473314cc" },
+          "border": { "color": "#f7c548", "width": 1.5 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#4b1c26cc" },
+          "border": { "color": "#ff6b7a", "width": 1.5 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#271d42cc" },
+          "border": { "color": "#b085ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.container": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "vertical",
+        "stops": [
+          { "offset": 0, "color": "#091318bd" },
+          { "offset": 1, "color": "#060c10c4" }
+        ]
+      },
+      "corner": 8
+    },
+    "sidebar.sectionHeader": {
+      "fill": { "kind": "color", "value": "#00000000" },
+      "text": { "color": "#8ae0dc" },
+      "font": { "family": "SF Mono", "size": 10, "weight": "bold" }
+    },
+    "sidebar.row.normal": {
+      "fill": { "kind": "color", "value": "#08141bb8" },
+      "corner": 6,
+      "border": { "color": "#1a3c4299", "width": 1.0 },
+      "text": { "color": "#daf5f2" },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#3ef7e8", "width": 1.0 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#3f2e14cc" },
+          "border": { "color": "#f7c548", "width": 1.8 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#471923cc" },
+          "border": { "color": "#ff6b7a", "width": 1.8 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#241b3dcc" },
+          "border": { "color": "#b085ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.row.selected": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "horizontal",
+        "stops": [
+          { "offset": 0, "color": "#12383ecc" },
+          { "offset": 1, "color": "#242614cc" }
+        ]
+      },
+      "corner": 6,
+      "border": { "color": "#3ef7e8", "width": 1.2 },
+      "text": { "color": "#f2fffd" },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#3ef7e8", "width": 1.4 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#4a3616d8" },
+          "border": { "color": "#f7c548", "width": 2.0 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#521e29d8" },
+          "border": { "color": "#ff6b7a", "width": 2.0 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#2c214ad8" },
+          "border": { "color": "#caadff", "width": 1.4 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.row.hover": {
+      "fill": { "kind": "color", "value": "#102429a6" },
+      "corner": 6,
+      "border": { "color": "#f7c548", "width": 1.0 },
+      "text": { "color": "#e5fcf9" },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#3ef7e8", "width": 1.2 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#453214cc" },
+          "border": { "color": "#f7c548", "width": 1.8 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#4c1b25cc" },
+          "border": { "color": "#ff6b7a", "width": 1.8 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#271d42cc" },
+          "border": { "color": "#b085ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.row.pressed": {
+      "fill": { "kind": "color", "value": "#16323acc" },
+      "corner": 6,
+      "border": { "color": "#3ef7e8", "width": 1.2 },
+      "text": { "color": "#ffffff" }
+    },
+    "sidebar.row.indicator": {
+      "fill": { "kind": "color", "value": "#3ef7e8" },
+      "corner": 4,
+      "border": { "color": "#a8fff8", "width": 1.0 },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "fill": { "kind": "color", "value": "#3ef7e8" },
+          "border": { "color": "#a8fff8", "width": 1.0 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#f7c548" },
+          "border": { "color": "#ffe7a8", "width": 2.0 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#ff6b7a" },
+          "border": { "color": "#ffc2c8", "width": 2.0 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#b085ff" },
+          "border": { "color": "#dfd0ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "inputBox.container": {
+      "fill": { "kind": "color", "value": "#0a151bb8" },
+      "border": { "color": "#3ef7e870", "width": 1.0 },
+      "corner": 12,
+      "shadow": {
+        "color": "#000000",
+        "opacity": 0.35,
+        "blur": 10,
+        "offsetX": 0,
+        "offsetY": 2
+      }
+    },
+    "inputBox.field": {
+      "fill": { "kind": "color", "value": "#060b10c8" },
+      "border": { "color": "#214f54aa", "width": 1.0 },
+      "corner": 8,
+      "text": { "color": "#e5fcf9" }
+    },
+    "inputBox.placeholder": {
+      "text": { "color": "#88c2c0" }
+    },
+    "sessionLauncher.container": {
+      "fill": { "kind": "color", "value": "#081217bf" },
+      "border": { "color": "#214f5488", "width": 1.0 }
+    },
+    "sessionLauncher.row": {
+      "fill": { "kind": "color", "value": "#0c1b22b8" },
+      "corner": 6,
+      "text": { "color": "#daf9f5" }
+    },
+    "sessionLauncher.button.normal": {
+      "fill": { "kind": "color", "value": "#0f222899" },
+      "border": { "color": "#3ef7e866", "width": 1.0 },
+      "corner": 6,
+      "text": { "color": "#e5fcf9" }
+    },
+    "sessionLauncher.button.hover": {
+      "fill": { "kind": "color", "value": "#153038cc" },
+      "border": { "color": "#3ef7e8", "width": 1.0 },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    },
+    "sessionLauncher.button.pressed": {
+      "fill": { "kind": "color", "value": "#1c4048e0" },
+      "border": { "color": "#f7c548", "width": 1.2 },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    },
+    "splitPane.divider": {
+      "fill": { "kind": "color", "value": "#265a6199" }
+    },
+    "settings.panel": {
+      "fill": { "kind": "color", "value": "#09141ae6" },
+      "border": { "color": "#3ef7e880", "width": 1.0 },
+      "corner": 10,
+      "text": { "color": "#e5fcf9" }
+    },
+    "dialog.container": {
+      "fill": { "kind": "color", "value": "#09141ae6" },
+      "border": { "color": "#f7c54899", "width": 1.0 },
+      "corner": 10,
+      "text": { "color": "#e5fcf9" }
+    },
+    "readerPanel.titleBar": {
+      "fill": { "kind": "color", "value": "#0d1d24eb" },
+      "border": { "color": "#265a61", "width": 1.0 },
+      "text": { "color": "#e5fcf9" }
+    },
+    "readerPanel.background": {
+      "fill": { "kind": "color", "value": "#060b10e0" },
+      "text": { "color": "#e5fcf9" }
+    },
+    "readerPanel.closeButton.normal": {
+      "fill": { "kind": "color", "value": "#11242b" },
+      "corner": 6,
+      "text": { "color": "#9ad2d0" }
+    },
+    "readerPanel.closeButton.hover": {
+      "fill": { "kind": "color", "value": "#203f47" },
+      "border": { "color": "#3ef7e8", "width": 1.0 },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    },
+    "readerPanel.closeButton.pressed": {
+      "fill": { "kind": "color", "value": "#2a525c" },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    }
+  }
+}

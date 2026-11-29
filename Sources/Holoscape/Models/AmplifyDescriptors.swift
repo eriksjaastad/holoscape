@@ -211,6 +211,10 @@ struct ParticleParams: Codable, Equatable, Sendable {
     var scaleRange: Double?
     var image: String?
     var blendMode: BlendMode?
+    var spin: Double? = nil            // radians/sec
+    var spinRange: Double? = nil       // radians/sec
+    var yAcceleration: Double? = nil   // points/sec^2
+    var scaleSpeed: Double? = nil      // scale delta/sec
 }
 
 /// Parameters for a `.ledArray` animated layer. Cell positions are in

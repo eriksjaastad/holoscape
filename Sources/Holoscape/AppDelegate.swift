@@ -91,8 +91,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
         }
 
 
-        // Apply appearance
-        applyAppearance(config.appearance)
+        // MainWindowController.init already loaded any persisted skin and applied
+        // window surfaces; sync non-chrome configured background + window alpha.
+        if let window = windowController?.window,
+           let launchAppearance = windowController?.resolvedAppearanceForLaunch {
+            Self.applyWindowChromeAppearance(launchAppearance, to: window)
+        }
 
         previousLaunchTimestamp = config.lastLaunchTimestamp
         launchRecovery.begin(
@@ -263,7 +267,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
         let controller = AppearanceSettingsWindowController(
             config: config.appearance,
             configService: configService,
-            densityModeManager: windowController?.densityModeManager
+            densityModeManager: windowController?.densityModeManager,
+            skinEngine: windowController?.skinEngine
         )
         controller.settingsDelegate = self
         controller.showWindow(nil)
@@ -334,6 +339,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
                 )
             }
             channel.delegate = windowController
+            windowController?.configureChannelPresentation(channel)
             channel.activate()
             windowController?.switchToChannel(channel.channelId)
         } else if let first = channelManager.allChannels().first {
@@ -367,6 +373,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
     func restoreChannel(from metadata: ChannelMetadata) -> (any ChannelController)? {
         guard let controller = createChannelFromMetadata(metadata) else { return nil }
         controller.delegate = windowController
+        windowController?.configureChannelPresentation(controller)
         // The same activation ordering comment from applicationDidFinishLaunching
         // applies here: delegate first, then activate, so state-change callbacks
         // are not dropped on restore.
@@ -444,6 +451,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
         return channelManager.restoreUnmatchedBrokerBackedSessions { [weak self] metadata in
             guard let self, let controller = self.createChannelFromMetadata(metadata) else { return nil }
             controller.delegate = self.windowController
+            self.windowController?.configureChannelPresentation(controller)
             controller.activate()
             return controller
         }
@@ -521,26 +529,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
             // callback in applicationDidFinishLaunching checks for this case.
             return controller
         case .groupChat:
-            // Load chat config
-            let envPath = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".claude/agent-chat.env")
-            var apiURL = ""
-            var apiKey = ""
-            if let content = try? String(contentsOf: envPath, encoding: .utf8) {
-                for line in content.components(separatedBy: "\n") {
-                    if line.hasPrefix("AGENT_CHAT_URL=") {
-                        apiURL = String(line.dropFirst("AGENT_CHAT_URL=".count))
-                    } else if line.hasPrefix("AGENT_CHAT_API_KEY=") {
-                        apiKey = String(line.dropFirst("AGENT_CHAT_API_KEY=".count))
-                    }
-                }
-            }
-            guard let validatedAPIURL = ExternalServiceURLValidator.url(from: apiURL),
-                  !apiKey.isEmpty else { return nil }
+            guard let credentials = GroupChatEnvironmentConfig.loadValidatedCredentials() else { return nil }
             return Self.restoredGroupChatController(
                 from: metadata,
-                apiURL: validatedAPIURL,
-                apiKey: apiKey
+                apiURL: credentials.apiURL,
+                apiKey: credentials.apiKey
             )
         case .ssh:
             guard let host = metadata.host, let user = metadata.user, let cmd = metadata.command else { return nil }
@@ -667,13 +660,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
     }
 
     private func applyAppearance(_ appearance: AppearanceConfig) {
+        windowController?.applyAppearance(appearance)
         guard let window = windowController?.window else { return }
+        Self.applyWindowChromeAppearance(appearance, to: window)
+    }
+
+    /// Synchronizes configured window background (for standard non-chrome windows)
+    /// and window opacity onto `window` without altering `ShapedBorderlessWindow`'s `.clear` backing.
+    static func applyWindowChromeAppearance(_ appearance: AppearanceConfig, to window: NSWindow) {
         // ShapedBorderlessWindow is the chrome-mode window type.
         // Its backgroundColor must stay .clear so NSNextStepFrame's
         // backing layer stays transparent — see applyWindowSurfaces
         // in MainWindowController for the full explanation.
         if !(window is ShapedBorderlessWindow) {
-            if let color = NSColor(hexString: appearance.backgroundColor) {
+            let trimmed = appearance.backgroundColor.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let color = NSColor(hex: trimmed) {
                 window.backgroundColor = color
             }
         }
@@ -765,7 +766,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
                 timestamp: crash.creationDate,
                 macOSVersion: ProcessInfo.processInfo.operatingSystemVersionString,
                 appVersion: appVersion(),
-                hardwareModel: hardwareModel(),
+                hardwareModel: Self.hardwareModel(),
                 historySnapshot: persistedHistory
             )
             let service = self.bugReportService
@@ -821,6 +822,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
         // Edit menu (for standard text editing)
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -939,7 +945,7 @@ extension AppDelegate {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
     }
 
-    func hardwareModel() -> String {
+    static func hardwareModel() -> String {
         var size = 0
         sysctlbyname("hw.model", nil, &size, nil, 0)
         var model = [CChar](repeating: 0, count: size)
@@ -947,19 +953,8 @@ extension AppDelegate {
         let bytes = model.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: bytes, as: UTF8.self)
     }
-}
 
-// MARK: - NSColor hex extension
-
-extension NSColor {
-    convenience init?(hexString: String) {
-        var hex = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hex.hasPrefix("#") { hex.removeFirst() }
-        guard hex.count == 6,
-              let value = UInt64(hex, radix: 16) else { return nil }
-        let r = CGFloat((value >> 16) & 0xFF) / 255.0
-        let g = CGFloat((value >> 8) & 0xFF) / 255.0
-        let b = CGFloat(value & 0xFF) / 255.0
-        self.init(red: r, green: g, blue: b, alpha: 1.0)
+    func hardwareModel() -> String {
+        Self.hardwareModel()
     }
 }

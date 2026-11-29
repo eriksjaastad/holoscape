@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 protocol AppearanceSettingsDelegate: AnyObject {
@@ -35,9 +36,12 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
     private let settingsScrollView = NSScrollView()
     private var skinCatalog: [SkinCatalogEntry] = []
     private var isRefreshingSkinControls = false
+    private let importSkinButton = NSButton(title: "Import…", target: nil, action: nil)
     private let createSkinButton = NSButton(title: "Create…", target: nil, action: nil)
     private let duplicateSkinButton = NSButton(title: "Duplicate…", target: nil, action: nil)
+    private let exportSkinButton = NSButton(title: "Export .wamp…", target: nil, action: nil)
     private let revealSkinButton = NSButton(title: "Reveal in Finder", target: nil, action: nil)
+    private let reloadSkinButton = NSButton(title: "Reload", target: nil, action: nil)
     private let deleteSkinButton = NSButton(title: "Delete", target: nil, action: nil)
     private let colorWell = NSColorWell()
     private let transparencySlider = NSSlider()
@@ -56,9 +60,12 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
     var _skinLibraryForTesting: NSTableView { skinLibrary }
     var _skinCatalogForTesting: [SkinCatalogEntry] { skinCatalog }
     var _settingsScrollViewForTesting: NSScrollView { settingsScrollView }
+    var _importSkinButtonForTesting: NSButton { importSkinButton }
     var _createSkinButtonForTesting: NSButton { createSkinButton }
     var _duplicateSkinButtonForTesting: NSButton { duplicateSkinButton }
+    var _exportSkinButtonForTesting: NSButton { exportSkinButton }
     var _revealSkinButtonForTesting: NSButton { revealSkinButton }
+    var _reloadSkinButtonForTesting: NSButton { reloadSkinButton }
     var _deleteSkinButtonForTesting: NSButton { deleteSkinButton }
     private let notifEnabledCheckbox = NSButton(checkboxWithTitle: "Enable Notifications", target: nil, action: nil)
     private let notifShellCheckbox = NSButton(checkboxWithTitle: "Shell", target: nil, action: nil)
@@ -188,20 +195,36 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
         skinLibrary.addTableColumn(skinColumn)
         libraryScrollView.documentView = skinLibrary
 
-        let skinActions = NSStackView(views: [createSkinButton, duplicateSkinButton, revealSkinButton, deleteSkinButton])
-        skinActions.orientation = .horizontal
+        let skinActionsRow1 = NSStackView(views: [importSkinButton, createSkinButton, duplicateSkinButton, exportSkinButton])
+        skinActionsRow1.orientation = .horizontal
+        skinActionsRow1.spacing = 8
+        let skinActionsRow2 = NSStackView(views: [revealSkinButton, reloadSkinButton, deleteSkinButton])
+        skinActionsRow2.orientation = .horizontal
+        skinActionsRow2.spacing = 8
+        let skinActions = NSStackView(views: [skinActionsRow1, skinActionsRow2])
+        skinActions.orientation = .vertical
+        skinActions.alignment = .leading
         skinActions.spacing = 8
         skinActions.setAccessibilityIdentifier("skin-actions")
+        configureSkinAction(importSkinButton, identifier: "skin-import-button", tooltip: "Import a skin folder, .wamp bundle, or .zip archive")
         configureSkinAction(createSkinButton, identifier: "skin-create-button", tooltip: "Create a new skin from the modern starter")
         configureSkinAction(duplicateSkinButton, identifier: "skin-duplicate-button", tooltip: "Duplicate the selected skin into your skin library")
+        configureSkinAction(exportSkinButton, identifier: "skin-export-button", tooltip: "Export the selected skin as a portable .wamp bundle")
         configureSkinAction(revealSkinButton, identifier: "skin-reveal-button", tooltip: "Reveal the selected skin in Finder")
+        configureSkinAction(reloadSkinButton, identifier: "skin-reload-button", tooltip: "Reload the selected skin from disk")
         configureSkinAction(deleteSkinButton, identifier: "skin-delete-button", tooltip: "Delete an inactive skin from your skin library")
+        importSkinButton.target = self
+        importSkinButton.action = #selector(importSkin(_:))
         createSkinButton.target = self
         createSkinButton.action = #selector(createSkin(_:))
         duplicateSkinButton.target = self
         duplicateSkinButton.action = #selector(duplicateSkin(_:))
+        exportSkinButton.target = self
+        exportSkinButton.action = #selector(exportSkin(_:))
         revealSkinButton.target = self
         revealSkinButton.action = #selector(revealSkin(_:))
+        reloadSkinButton.target = self
+        reloadSkinButton.action = #selector(reloadCurrentSkin(_:))
         deleteSkinButton.target = self
         deleteSkinButton.action = #selector(deleteSkin(_:))
         stack.addArrangedSubview(skinActions)
@@ -313,7 +336,8 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
 
         let themeName = config.themeName ?? "Dark"
         themePopup.selectItem(withTitle: themeName)
-        if let color = NSColor(hexString: config.backgroundColor) {
+        let trimmedBg = config.backgroundColor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let color = NSColor(hex: trimmedBg) {
             colorWell.color = color
         }
         transparencySlider.doubleValue = config.transparency
@@ -348,18 +372,25 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
 
     private func applySelectedSkin(named skinName: String) {
         config.skinName = skinName
-        // v1 path — transfers `windowBackground` / `ansiColors` /
-        // `textForeground` from the skin manifest to the AppearanceConfig.
-        if skinName != "Default", let skin = skinEngine.loadSkin(named: skinName) {
-            config = skinEngine.apply(skin: skin, to: config)
-        } else if let theme = ColorTheme.named(config.themeName ?? "Dark") ?? ColorTheme.named("Dark") {
-            // Default is not a skin manifest: restore its terminal palette from
-            // the selected theme, while retaining deliberate user overrides.
+        let skin = skinName == "Default" ? nil : skinEngine.loadSkin(named: skinName)
+        let shouldResetToTheme = skinName == "Default"
+            || skin == nil
+            || (skinEngine.densityModeManager?.isSkinActive() ?? true)
+        if shouldResetToTheme,
+           let theme = ColorTheme.named(config.themeName ?? "Dark") ?? ColorTheme.named("Dark") {
+            // Restore the active theme + user overrides before applying a
+            // skin (or switching back to Default) so stale ansiColors/background
+            // from the previous skin never carry over into the next selection.
             config = theme.apply(to: config, overrides: config.themeOverrides)
         }
-        settingsDelegate?.appearanceSettingsDidSelectSkin(skinName)
+        // v1 path — transfers `windowBackground` / `ansiColors` /
+        // `textForeground` (and `surfaces["window.background"]`) to AppearanceConfig.
+        if let skin {
+            config = skinEngine.apply(skin: skin, to: config)
+        }
         loadCurrentValues()
         applyAndSave()
+        settingsDelegate?.appearanceSettingsDidSelectSkin(skinName)
     }
 
     private func configureSkinAction(_ button: NSButton, identifier: String, tooltip: String) {
@@ -371,9 +402,37 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
     private func updateSkinActionStates() {
         let selected = selectedSkinIdentifier() ?? "Default"
         let isDefault = selected == "Default"
+        exportSkinButton.isEnabled = !isDefault
+        reloadSkinButton.isEnabled = !isDefault
         revealSkinButton.isEnabled = !isDefault
         duplicateSkinButton.isEnabled = !isDefault
         deleteSkinButton.isEnabled = !deletableSkinNames().isEmpty
+    }
+
+    @objc private func importSkin(_ sender: NSButton) {
+        guard let sourceURL = chooseSkinImportURL() else { return }
+        do {
+            guard let importedName = try performSkinImport(from: sourceURL) else { return }
+            refreshSkinPopupItems(selectedIdentifier: importedName)
+            applySelectedSkin(named: importedName)
+        } catch {
+            showSkinError(error)
+        }
+    }
+
+    private func performSkinImport(from sourceURL: URL) throws -> String? {
+        do {
+            return try skinLibraryService.importSkin(from: sourceURL)
+        } catch SkinLibraryError.duplicateName(let conflictingName) {
+            guard let replacementName = promptForSkinName(
+                title: "Skin Already Exists",
+                message: "A skin named \"\(conflictingName)\" already exists. Enter a new name for the imported skin:",
+                confirmTitle: "Import"
+            ) else {
+                return nil
+            }
+            return try skinLibraryService.importSkin(from: sourceURL, nameOverride: replacementName)
+        }
     }
 
     @objc private func createSkin(_ sender: NSButton) {
@@ -408,6 +467,24 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
         }
     }
 
+    @objc private func exportSkin(_ sender: NSButton) {
+        let selected = selectedSkinIdentifier() ?? "Default"
+        guard selected != "Default",
+              let destinationURL = chooseSkinExportURL(suggestedName: selected) else { return }
+        do {
+            _ = try skinLibraryService.exportWamp(name: selected, to: destinationURL)
+        } catch {
+            showSkinError(error)
+        }
+    }
+
+    @objc private func reloadCurrentSkin(_ sender: NSButton) {
+        let selected = selectedSkinIdentifier() ?? config.skinName ?? "Default"
+        guard selected != "Default" else { return }
+        refreshSkinPopupItems(selectedIdentifier: selected)
+        applySelectedSkin(named: selectedSkinIdentifier() ?? "Default")
+    }
+
     @objc private func deleteSkin(_ sender: NSButton) {
         let candidates = deletableSkinNames()
         guard deleteSkinButton.isEnabled,
@@ -421,9 +498,12 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
         }
     }
 
+    internal func _performImportForTesting() { importSkin(importSkinButton) }
     internal func _performCreateForTesting() { createSkin(createSkinButton) }
     internal func _performDuplicateForTesting() { duplicateSkin(duplicateSkinButton) }
+    internal func _performExportForTesting() { exportSkin(exportSkinButton) }
     internal func _performRevealForTesting() { revealSkin(revealSkinButton) }
+    internal func _performReloadForTesting() { reloadCurrentSkin(reloadSkinButton) }
     internal func _performDeleteForTesting() { deleteSkin(deleteSkinButton) }
     internal func _applySelectedSkinForTesting(named name: String) { applySelectedSkin(named: name) }
     internal func _selectSkinLibraryItemForTesting(identifier: String) {
@@ -441,14 +521,49 @@ class AppearanceSettingsWindowController: NSWindowController, NSMenuDelegate, NS
         }
     }
 
-    internal func promptForSkinName(title: String, message: String) -> String? {
+    /// Present an open panel allowing the user to pick a skin directory, `.wamp` bundle, or `.zip` archive.
+    internal func chooseSkinImportURL() -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "Import Skin"
+        panel.message = "Choose a skin directory, .wamp bundle, or .zip archive."
+        panel.prompt = "Import"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        var allowedTypes: [UTType] = [.zip, .folder]
+        if let wampType = UTType(filenameExtension: "wamp") {
+            allowedTypes.append(wampType)
+        }
+        panel.allowedContentTypes = allowedTypes
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    /// Present a save panel allowing the user to choose the destination `.wamp` bundle path.
+    internal func chooseSkinExportURL(suggestedName: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.title = "Export Skin"
+        panel.message = "Choose where to save the portable .wamp skin bundle."
+        panel.prompt = "Export"
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "\(suggestedName).wamp"
+        if let wampType = UTType(filenameExtension: "wamp") {
+            panel.allowedContentTypes = [wampType]
+        } else {
+            panel.allowedContentTypes = [.zip]
+        }
+        panel.allowsOtherFileTypes = false
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    internal func promptForSkinName(title: String, message: String, confirmTitle: String = "Create") -> String? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         let field = NSTextField(string: "")
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
         alert.accessoryView = field
-        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: confirmTitle)
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }

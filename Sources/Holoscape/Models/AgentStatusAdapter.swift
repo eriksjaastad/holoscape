@@ -6,6 +6,7 @@ import Foundation
 struct AgentStatusAdapter: Sendable {
     enum Tool: String, Codable, CaseIterable, Sendable {
         case claude
+        case clawed
         case codex
         case openClaw = "openclaw"
         case generic
@@ -18,6 +19,8 @@ struct AgentStatusAdapter: Sendable {
             switch rawTool.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
             case "claude", "claude-code", "claude_code":
                 self = .claude
+            case "clawed", "clawed-cli", "clawed_cli":
+                self = .clawed
             case "codex", "codex-cli", "codex_cli":
                 self = .codex
             case "openclaw", "open-claw", "open_claw":

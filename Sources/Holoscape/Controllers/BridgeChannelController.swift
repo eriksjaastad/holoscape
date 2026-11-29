@@ -15,6 +15,31 @@ class BridgeChannelController: NSObject, ChannelController {
     let instanceNumber: Int?
     private(set) var customDisplayLabel: String?
 
+    private var appearanceConfig: AppearanceConfig?
+
+    var skinContext: SkinContext? {
+        didSet { TextChannelSkinApplier.apply(to: textView, skinContext: skinContext, appearance: appearanceConfig) }
+    }
+
+    func applySkinContext(_ skinContext: SkinContext?) {
+        self.skinContext = skinContext
+    }
+
+    func applyAppearance(_ config: AppearanceConfig) {
+        appearanceConfig = config
+        TextChannelSkinApplier.apply(to: textView, skinContext: skinContext, appearance: config)
+    }
+
+    /// Apply both skin context and appearance configuration in a single pass.
+    func applyPresentation(skinContext: SkinContext?, appearance: AppearanceConfig) {
+        appearanceConfig = appearance
+        self.skinContext = skinContext
+    }
+
+    var backgroundColorForTesting: NSColor { textView.backgroundColor }
+    var textColorForTesting: NSColor? { textView.textColor }
+    var fontForTesting: NSFont? { textView.font }
+
     private(set) var activatedAt: Date? = Date()
     private(set) var lastInteractionAt: Date = Date()
 
@@ -39,23 +64,11 @@ class BridgeChannelController: NSObject, ChannelController {
         self.channelManager = channelManager
         self.instanceNumber = instanceNumber
 
-        self.scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        self.textView = NSTextView(frame: scrollView.contentView.bounds)
+        let (scrollView, textView) = TextChannelSkinApplier.makeScrollableTextView()
+        self.scrollView = scrollView
+        self.textView = textView
 
         super.init()
-
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        textView.backgroundColor = NSColor(red: 0.1, green: 0.1, blue: 0.18, alpha: 1.0)
-        textView.textColor = NSColor.white
-        textView.autoresizingMask = [.width]
-        textView.isVerticallyResizable = true
-        textView.textContainer?.widthTracksTextView = true
-
-        scrollView.documentView = textView
-        scrollView.hasVerticalScroller = true
-        scrollView.autoresizingMask = [.width, .height]
 
         appendMessage("[System] Bridge channel ready. Messages will be broadcast to all active agent channels.")
     }
@@ -93,7 +106,7 @@ class BridgeChannelController: NSObject, ChannelController {
                 }
                 self.recordUserInteraction()
                 self.commandHistory.add(text)
-                let timeString = self.formatTime(Date())
+                let timeString = TextChannelSkinApplier.formatTime(Date())
                 self.appendMessage("[\(timeString)] \u{2192} broadcast: \(text)")
                 if succeeded < agents.count {
                     self.appendMessage("[System] Broadcast reached \(succeeded) of \(agents.count) active agent channels.")
@@ -124,30 +137,10 @@ class BridgeChannelController: NSObject, ChannelController {
     func retry() { activate() }
 
     func lastLines(_ count: Int) -> [String] {
-        let content = textView.string
-        let lines = content.components(separatedBy: "\n")
-        return Array(lines.suffix(count))
-    }
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "h:mm a"
-        return f
-    }()
-
-    private func formatTime(_ date: Date) -> String {
-        Self.timeFormatter.string(from: date)
+        TextChannelSkinApplier.lastLines(count, from: textView)
     }
 
     private func appendMessage(_ text: String) {
-        let attributed = NSAttributedString(
-            string: text + "\n",
-            attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
-                .foregroundColor: NSColor.white,
-            ]
-        )
-        textView.textStorage?.append(attributed)
-        textView.scrollToEndOfDocument(nil)
+        TextChannelSkinApplier.appendPlainLine(text, to: textView)
     }
 }

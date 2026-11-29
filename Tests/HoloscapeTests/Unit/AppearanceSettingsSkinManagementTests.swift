@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import ZIPFoundation
 @testable import Holoscape
 
 @MainActor
@@ -25,14 +26,39 @@ final class AppearanceSettingsSkinManagementTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func testButtonsAreAccessibleAndSafeByDefault() {
+    func testButtonsAreAccessibleAndSafeByDefault() throws {
         let controller = TestAppearanceController(config: configService.load().appearance, configService: configService, skinEngine: engine, skinLibraryService: library)
+        XCTAssertTrue(controller._importSkinButtonForTesting.accessibilityIdentifier() == "skin-import-button")
+        XCTAssertTrue(controller._importSkinButtonForTesting.isEnabled)
         XCTAssertTrue(controller._createSkinButtonForTesting.accessibilityIdentifier() == "skin-create-button")
         XCTAssertFalse(controller._duplicateSkinButtonForTesting.isEnabled)
+        XCTAssertEqual(controller._exportSkinButtonForTesting.accessibilityIdentifier(), "skin-export-button")
+        XCTAssertFalse(controller._exportSkinButtonForTesting.isEnabled)
         XCTAssertFalse(controller._revealSkinButtonForTesting.isEnabled)
+        XCTAssertEqual(controller._reloadSkinButtonForTesting.accessibilityIdentifier(), "skin-reload-button")
+        XCTAssertFalse(controller._reloadSkinButtonForTesting.isEnabled)
         XCTAssertFalse(controller._deleteSkinButtonForTesting.isEnabled)
         XCTAssertEqual(controller._skinLibraryForTesting.accessibilityIdentifier(), "skin-library")
         XCTAssertEqual(controller._skinCatalogForTesting, [.default])
+
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 520, height: 520))
+        let contentView = try XCTUnwrap(window.contentView)
+        contentView.layoutSubtreeIfNeeded()
+        for button in [
+            controller._importSkinButtonForTesting,
+            controller._createSkinButtonForTesting,
+            controller._duplicateSkinButtonForTesting,
+            controller._exportSkinButtonForTesting,
+            controller._revealSkinButtonForTesting,
+            controller._reloadSkinButtonForTesting,
+            controller._deleteSkinButtonForTesting,
+        ] {
+            let frame = button.convert(button.bounds, to: contentView)
+            XCTAssertGreaterThanOrEqual(frame.minX, contentView.bounds.minX)
+            XCTAssertLessThanOrEqual(frame.maxX, contentView.bounds.maxX)
+            XCTAssertGreaterThanOrEqual(frame.width, button.intrinsicContentSize.width)
+        }
     }
 
     func testLibraryShowsManifestMetadataAndSelectionUsesStableIdentifier() throws {
@@ -221,6 +247,25 @@ final class AppearanceSettingsSkinManagementTests: XCTestCase {
 
     func testCustomSkinToDefaultRestoresThemePaletteButKeepsOverridesAndUserAppearance() throws {
         _ = try library.create(name: "Custom")
+        let paletteSkinDir = root.appendingPathComponent("skins/PaletteSkin", isDirectory: true)
+        try FileManager.default.createDirectory(at: paletteSkinDir, withIntermediateDirectories: true)
+        let paletteManifest = SkinDefinition(
+            windowBackground: "#220022",
+            textForeground: "#fedcba",
+            ansiColors: Array(repeating: "#112233", count: 16),
+            version: "1.0",
+            name: "Palette Skin"
+        )
+        try JSONEncoder().encode(paletteManifest).write(to: paletteSkinDir.appendingPathComponent("skin.json"))
+        let plainSkinDir = root.appendingPathComponent("skins/PlainSkin", isDirectory: true)
+        try FileManager.default.createDirectory(at: plainSkinDir, withIntermediateDirectories: true)
+        let plainManifest = SkinDefinition(
+            windowBackground: "#121619",
+            version: "1.0",
+            name: "Plain Skin"
+        )
+        try JSONEncoder().encode(plainManifest).write(to: plainSkinDir.appendingPathComponent("skin.json"))
+
         var config = configService.load().appearance
         config.themeName = "Dark"
         config.themeOverrides = ["backgroundColor": "#abcdef", "red": "#123456", "foreground": "#fedcba"]
@@ -231,6 +276,14 @@ final class AppearanceSettingsSkinManagementTests: XCTestCase {
         let controller = TestAppearanceController(config: config, configService: configService, skinEngine: engine, skinLibraryService: library)
         let delegate = AppearanceDelegateSpy()
         controller.settingsDelegate = delegate
+
+        controller._applySelectedSkinForTesting(named: "PaletteSkin")
+        XCTAssertEqual(delegate.changedConfigs.last?.backgroundColor, "#220022")
+        XCTAssertEqual(delegate.changedConfigs.last?.ansiColors?["red"], "#112233")
+
+        controller._applySelectedSkinForTesting(named: "PlainSkin")
+        XCTAssertEqual(delegate.changedConfigs.last?.backgroundColor, "#121619")
+        XCTAssertEqual(delegate.changedConfigs.last?.ansiColors?["red"], "#123456")
 
         controller._applySelectedSkinForTesting(named: "Custom")
         controller._applySelectedSkinForTesting(named: "Default")
@@ -244,6 +297,70 @@ final class AppearanceSettingsSkinManagementTests: XCTestCase {
         XCTAssertEqual(restored.fontFamily, "Menlo")
         XCTAssertEqual(restored.fontSize, 15)
         XCTAssertEqual(restored.customShaderPath, "demos/scanlines.glsl")
+    }
+
+    func testImportRefreshesAppliesAndHandlesDuplicateNameViaImportPrompt() throws {
+        let wampURL = root.appendingPathComponent("BundleSkin.wamp")
+        let manifest = Data(#"{"version":"2.0","name":"BundleSkin","author":"Artist"}"#.utf8)
+        let archive = try Archive(url: wampURL, accessMode: .create)
+        try archive.addEntry(
+            with: "skin.json",
+            type: .file,
+            uncompressedSize: Int64(manifest.count),
+            compressionMethod: .deflate
+        ) { position, size in
+            let start = Int(position)
+            return manifest.subdata(in: start..<min(start + size, manifest.count))
+        }
+
+        let controller = TestAppearanceController(config: configService.load().appearance, configService: configService, skinEngine: engine, skinLibraryService: library)
+        let delegate = AppearanceDelegateSpy()
+        controller.settingsDelegate = delegate
+        controller.importURL = wampURL
+
+        controller._performImportForTesting()
+
+        XCTAssertTrue(engine.availableSkins().contains("BundleSkin"))
+        XCTAssertEqual(controller._skinPopupForTesting.selectedItem?.representedObject as? String, "BundleSkin")
+        XCTAssertEqual(delegate.selectedNames, ["BundleSkin"])
+        XCTAssertEqual(configService.load().appearance.skinName, "BundleSkin")
+
+        controller.promptedNames = ["BundleSkin Copy"]
+        controller._performImportForTesting()
+
+        XCTAssertEqual(controller.lastPromptConfirmTitle, "Import")
+        XCTAssertTrue(engine.availableSkins().contains("BundleSkin Copy"))
+        XCTAssertEqual(controller._skinPopupForTesting.selectedItem?.representedObject as? String, "BundleSkin Copy")
+        XCTAssertEqual(delegate.selectedNames, ["BundleSkin", "BundleSkin Copy"])
+    }
+
+    func testExportAndReloadActionsPackageWampAndReapplyEditedManifest() throws {
+        let skinDir = try library.create(name: "EditableSkin")
+        let controller = TestAppearanceController(config: configService.load().appearance, configService: configService, skinEngine: engine, skinLibraryService: library)
+        let delegate = AppearanceDelegateSpy()
+        controller.settingsDelegate = delegate
+
+        controller._selectSkinLibraryItemForTesting(identifier: "EditableSkin")
+        XCTAssertTrue(controller._exportSkinButtonForTesting.isEnabled)
+        XCTAssertTrue(controller._reloadSkinButtonForTesting.isEnabled)
+
+        let exportURL = root.appendingPathComponent("EditableSkin.wamp")
+        controller.exportURL = exportURL
+        controller._performExportForTesting()
+        XCTAssertNil(controller.presentedError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportURL.path))
+        let extracted = try engine.wampLoader.unzipIfNeeded(bundleURL: exportURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("skin.json").path))
+
+        let editedManifest = ##"{"version":"2.0","name":"Editable Skin Updated","windowBackground":"#224466"}"##
+        try Data(editedManifest.utf8).write(to: skinDir.appendingPathComponent("skin.json"))
+
+        controller._performReloadForTesting()
+
+        XCTAssertEqual(controller._skinPopupForTesting.selectedItem?.representedObject as? String, "EditableSkin")
+        XCTAssertEqual(controller._skinPopupForTesting.titleOfSelectedItem, "Editable Skin Updated")
+        XCTAssertEqual(delegate.selectedNames.last, "EditableSkin")
+        XCTAssertEqual(delegate.changedConfigs.last?.backgroundColor, "#224466")
     }
 }
 
@@ -265,7 +382,16 @@ private final class TestAppearanceController: AppearanceSettingsWindowController
     var skinChosenForDeletion: String?
     var revealedURL: URL?
 
-    override func promptForSkinName(title: String, message: String) -> String? { promptedNames.isEmpty ? nil : promptedNames.removeFirst() }
+    var importURL: URL?
+    var exportURL: URL?
+    var lastPromptConfirmTitle: String?
+
+    override func chooseSkinImportURL() -> URL? { importURL }
+    override func chooseSkinExportURL(suggestedName: String) -> URL? { exportURL }
+    override func promptForSkinName(title: String, message: String, confirmTitle: String = "Create") -> String? {
+        lastPromptConfirmTitle = confirmTitle
+        return promptedNames.isEmpty ? nil : promptedNames.removeFirst()
+    }
     override func confirmSkinDeletion(name: String) -> Bool { confirmationRequested = true; return true }
     override func chooseSkinForDeletion(from names: [String]) -> String? {
         deletionChoices = names

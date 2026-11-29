@@ -468,6 +468,29 @@ final class SkinEngineLoadCompositeTests: XCTestCase {
         XCTAssertEqual(loaded.layout?.seam?.style, .mechanical)
     }
 
+    func testIslandsStrippedWhenChromeDescriptorMissing() throws {
+        let skinDir = skinsDir.appendingPathComponent("IslandsWithoutChrome")
+        try FileManager.default.createDirectory(at: skinDir, withIntermediateDirectories: true)
+        let json = """
+        {
+          "version": "4.0",
+          "name": "IslandsWithoutChrome",
+          "layout": {
+            "islands": {
+              "channels": { "rect": { "x": 20, "y": 40, "width": 230, "height": 500 } },
+              "screen": { "rect": { "x": 270, "y": 40, "width": 600, "height": 500 } }
+            }
+          }
+        }
+        """
+        try Data(json.utf8).write(to: skinDir.appendingPathComponent("skin.json"))
+
+        let loaded = try SkinEngine().loadComposite(named: "IslandsWithoutChrome")
+        XCTAssertNil(loaded.chrome)
+        XCTAssertNil(loaded.layout?.islands, "Islands must be cleared when chrome mode is inactive")
+        XCTAssertNotNil(loaded.validationBannerReason)
+    }
+
     private func writePNG(to url: URL) throws {
         let image = NSImage(size: NSSize(width: 1, height: 1))
         image.lockFocus()

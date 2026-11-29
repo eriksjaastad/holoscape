@@ -9,21 +9,30 @@ protocol SplitPaneViewDelegate: AnyObject {
 class SplitPaneView: NSView {
     private static let defaultActiveBorder = NSColor.systemBlue.withAlphaComponent(0.6).cgColor
     private static let clearBorder = NSColor.clear.cgColor
+    private static let defaultContentInset: CGFloat = 6
 
     let paneId: UUID
     var channelId: UUID?
     weak var paneDelegate: SplitPaneViewDelegate?
     private var contentView: NSView?
+    private var contentTopConstraint: NSLayoutConstraint?
+    private var contentBottomConstraint: NSLayoutConstraint?
+    private var contentLeadingConstraint: NSLayoutConstraint?
+    private var contentTrailingConstraint: NSLayoutConstraint?
     private var compositor: MetalCompositor?
 
     /// Skin context source. Nil falls back to the hardcoded active-border
-    /// color below (standalone rendering path).
+    /// color and 6pt content inset below (standalone rendering path).
     var skinContext: SkinContext? {
         didSet { refreshFromSkin() }
     }
 
     var isActivePane: Bool = false {
         didSet { applyBorder() }
+    }
+
+    var contentInsetsForTesting: NSEdgeInsets {
+        resolvedContentInsets()
     }
 
     private func applyBorder() {
@@ -41,6 +50,32 @@ class SplitPaneView: NSView {
             return Self.defaultActiveBorder
         }
         return border.color.cgColor
+    }
+
+    /// Resolve the terminal container padding from `SurfaceKey.terminalContainerPadding`.
+    /// Falls back to a uniform 6pt inset when no skin is wired or the surface
+    /// does not specify non-zero padding.
+    private func resolvedContentInsets() -> NSEdgeInsets {
+        if let ctx = skinContext {
+            let padding = ctx.currentState(for: .terminalContainerPadding).padding
+            if padding.top != 0 || padding.left != 0 || padding.bottom != 0 || padding.right != 0 {
+                return padding
+            }
+        }
+        return NSEdgeInsets(
+            top: Self.defaultContentInset,
+            left: Self.defaultContentInset,
+            bottom: Self.defaultContentInset,
+            right: Self.defaultContentInset
+        )
+    }
+
+    private func applyContentPadding() {
+        let insets = resolvedContentInsets()
+        contentTopConstraint?.constant = insets.top
+        contentBottomConstraint?.constant = -insets.bottom
+        contentLeadingConstraint?.constant = insets.left
+        contentTrailingConstraint?.constant = -insets.right
     }
 
     init(paneId: UUID) {
@@ -69,9 +104,10 @@ class SplitPaneView: NSView {
     }
 
     private func refreshFromSkin() {
-        // Re-apply the current active/inactive state so a skin change
-        // picks up a new active-border color without any other push.
+        // Re-apply the current active/inactive state and content padding
+        // so a skin change picks up new border and padding values.
         applyBorder()
+        applyContentPadding()
     }
 
     required init?(coder: NSCoder) {
@@ -92,13 +128,16 @@ class SplitPaneView: NSView {
         contentView = view
         view.translatesAutoresizingMaskIntoConstraints = false
         addSubview(view)
-        let inset: CGFloat = 6
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: topAnchor, constant: inset),
-            view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
-            view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-        ])
+        let insets = resolvedContentInsets()
+        let top = view.topAnchor.constraint(equalTo: topAnchor, constant: insets.top)
+        let bottom = view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -insets.bottom)
+        let leading = view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: insets.left)
+        let trailing = view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -insets.right)
+        contentTopConstraint = top
+        contentBottomConstraint = bottom
+        contentLeadingConstraint = leading
+        contentTrailingConstraint = trailing
+        NSLayoutConstraint.activate([top, bottom, leading, trailing])
 
         if let compiledShader {
             startCompositor(shader: compiledShader, sourceView: view)
@@ -109,12 +148,15 @@ class SplitPaneView: NSView {
         stopCompositor()
         contentView?.removeFromSuperview()
         contentView = nil
+        contentTopConstraint = nil
+        contentBottomConstraint = nil
+        contentLeadingConstraint = nil
+        contentTrailingConstraint = nil
     }
 
     // MARK: - Metal compositor
 
     private func startCompositor(shader: CompiledShader, sourceView: NSView) {
-        NSLog("[SHADER] SplitPaneView.startCompositor called, MSL length: \(shader.mslSource.count)")
         do {
             let comp = try MetalCompositor(
                 compiledShader: shader,
@@ -123,16 +165,12 @@ class SplitPaneView: NSView {
             )
             comp.start()
             compositor = comp
-            NSLog("[SHADER] compositor started successfully")
         } catch {
             NSLog("[SHADER] MetalCompositor init FAILED: \(error)")
         }
     }
 
     private func stopCompositor() {
-        if compositor != nil {
-            NSLog("[SHADER] stopping compositor")
-        }
         compositor?.stop()
         compositor = nil
     }

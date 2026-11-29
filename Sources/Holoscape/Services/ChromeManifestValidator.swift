@@ -1,6 +1,4 @@
-import Foundation
 import AppKit
-import CoreGraphics
 
 /// Result of validating a chrome manifest against its baked Base_Layer
 /// image and optional declared window shape. Returned by
@@ -147,17 +145,37 @@ enum ChromeManifestValidator {
             )
         }
 
-        let interiorWidth = CGFloat(chrome.interiorRect.width)
-        if !WorkspaceResizeContract.supportsWorkspace(width: interiorWidth) {
-            return ChromeValidationResult(
-                valid: false,
-                warningReason: "chrome.interiorRect width \(chrome.interiorRect.width) is below workspace minimum \(WorkspaceResizeContract.minimumSplitWidth)",
-                disabledAnimationIDs: [],
-                polygonAlphaDeltaPixels: 0
+        var islandWarnings: [String] = []
+        if let islands = manifest.layout?.islands, let layout = manifest.layout {
+            let (fatalIslandError, nonFatalIslandWarnings) = Self.validateIslands(
+                islands,
+                layout: layout,
+                chrome: chrome
             )
+            if let fatalIslandError {
+                return ChromeValidationResult(
+                    valid: false,
+                    warningReason: fatalIslandError,
+                    disabledAnimationIDs: [],
+                    polygonAlphaDeltaPixels: 0
+                )
+            }
+            islandWarnings = nonFatalIslandWarnings
+        } else {
+            let interiorWidth = CGFloat(chrome.interiorRect.width)
+            if !WorkspaceResizeContract.supportsWorkspace(width: interiorWidth) {
+                return ChromeValidationResult(
+                    valid: false,
+                    warningReason: "chrome.interiorRect width \(chrome.interiorRect.width) is below workspace minimum \(WorkspaceResizeContract.minimumSplitWidth)",
+                    disabledAnimationIDs: [],
+                    polygonAlphaDeltaPixels: 0
+                )
+            }
         }
 
         // --- NON-FATAL warnings ---
+
+        warnings.append(contentsOf: islandWarnings)
 
         // Req 12.9 — small-chrome sanity warning.
         if chrome.width < Self.minimumChromeWidth || chrome.height < Self.minimumChromeHeight {
@@ -388,6 +406,88 @@ enum ChromeManifestValidator {
         let dxMax = abs(p.maxX - a.maxX)
         let dyMax = abs(p.maxY - a.maxY)
         return Int(ceil(max(dxMin, dyMin, dxMax, dyMax)))
+    }
+
+    // MARK: - Islands
+
+    private static func validateIslands(
+        _ islands: SkinIslandsDescriptor,
+        layout: SkinLayoutDescriptor,
+        chrome: ChromeDescriptor
+    ) -> (fatal: String?, warnings: [String]) {
+        var warnings: [String] = []
+        let specs: [(name: String, descriptor: IslandDescriptor, minWidth: CGFloat, minHeight: CGFloat)] = [
+            ("channels", islands.channels, WorkspaceResizeContract.minimumSidebarWidth, 1),
+            ("screen", islands.screen, WorkspaceResizeContract.minimumMainContentWidth, 1),
+        ] + [
+            islands.composer.map { ("composer", $0, 1, 104) },
+            islands.tabs.map { ("tabs", $0, 1, 1) },
+        ].compactMap { $0 }
+
+        for (name, desc, minW, minH) in specs {
+            let r = desc.rect
+            guard r.width > 0, r.height > 0 else {
+                return ("island '\(name)' must have positive dimensions (got \(r.width)×\(r.height))", warnings)
+            }
+            if CGFloat(r.width) < minW || CGFloat(r.height) < minH {
+                return ("island '\(name)' dimensions (\(r.width)×\(r.height)) below minimum (\(minW)×\(minH))", warnings)
+            }
+            let fitsCanvas = r.x >= 0
+                && r.y >= 0
+                && r.x + r.width <= Double(chrome.width)
+                && r.y + r.height <= Double(chrome.height)
+            if !fitsCanvas {
+                return ("island '\(name)' (\(Self.describe(r))) falls outside chrome bounds (\(chrome.width)×\(chrome.height))", warnings)
+            }
+            let interior = chrome.interiorRect
+            let fitsInterior = r.x >= interior.x - 0.5
+                && r.y >= interior.y - 0.5
+                && r.x + r.width <= interior.x + interior.width + 0.5
+                && r.y + r.height <= interior.y + interior.height + 0.5
+            if !fitsInterior {
+                return ("island '\(name)' (\(Self.describe(r))) falls outside chrome.interiorRect (\(Self.describe(interior)))", warnings)
+            }
+            if let path = desc.path {
+                if path.isEmpty || path.contains(where: { !$0.isValid() }) {
+                    warnings.append("island '\(name)' has degenerate polygon path")
+                }
+                let outOfBoundsVertex = path.contains { poly in
+                    poly.points.contains { pt in
+                        pt.x < 0 || pt.y < 0 || pt.x > Double(chrome.width) || pt.y > Double(chrome.height)
+                    }
+                }
+                if outOfBoundsVertex {
+                    warnings.append("island '\(name)' polygon path extends outside chrome bounds")
+                }
+            }
+            if case .unsupported(let raw) = desc.backdrop {
+                warnings.append("island '\(name)' has unsupported backdrop '\(raw)'")
+            }
+        }
+
+        if layout.channelVessel != nil || layout.screenVessel != nil || layout.seam != nil || layout.vesselGap != nil {
+            warnings.append("layout.islands present: ignoring vessel layout fields (channelVessel, screenVessel, seam, vesselGap)")
+        }
+
+        let rects = specs.map(\.descriptor.rect)
+        if let minX = rects.map(\.x).min(),
+           let minY = rects.map(\.y).min(),
+           let maxX = rects.map({ $0.x + $0.width }).max(),
+           let maxY = rects.map({ $0.y + $0.height }).max() {
+            let bbox = SkinRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+            let interior = chrome.interiorRect
+            let maxEdgeDelta = max(
+                abs(interior.x - bbox.x),
+                abs(interior.y - bbox.y),
+                abs((interior.x + interior.width) - (bbox.x + bbox.width)),
+                abs((interior.y + interior.height) - (bbox.y + bbox.height))
+            )
+            if maxEdgeDelta > 2.0 {
+                warnings.append("chrome.interiorRect (\(Self.describe(interior))) does not match bounding box of layout.islands (\(Self.describe(bbox)))")
+            }
+        }
+
+        return (nil, warnings)
     }
 
     // MARK: - Formatting

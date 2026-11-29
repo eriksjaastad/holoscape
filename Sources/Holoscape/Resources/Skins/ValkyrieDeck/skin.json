@@ -1,0 +1,696 @@
+{
+  "version": "4.0",
+  "name": "ValkyrieDeck",
+  "author": "Holoscape Skinsmith",
+  "description": "Wide forward-swept stealth fighter HUD visor with dramatic open lower-flank sky voids, trapezoidal smoked-glass screen, angled right-wing channels pod, detached hovering HUD composer bar below an open air gap, artificial horizon pitch-ladder, dual wingtip chevron LEDs, and delta sparks.",
+  "windowBackground": "#090d13c4",
+  "titleBarBackground": "#101620bd",
+  "sidebarBackground": "#0b1018bd",
+  "tabActiveColor": "#16293dcc",
+  "tabInactiveColor": "#0c121bb8",
+  "textForeground": "#e8f3ff",
+  "ansiColors": [
+    "#090d13",
+    "#ff6363",
+    "#36e2ff",
+    "#ff9e2c",
+    "#4f9eff",
+    "#b388ff",
+    "#32d9d9",
+    "#cfe0f2",
+    "#506278",
+    "#ff8585",
+    "#7cecff",
+    "#ffbd66",
+    "#7fb9ff",
+    "#cbb0ff",
+    "#6ff0f0",
+    "#f5faff"
+  ],
+  "chrome": {
+    "mode": "baked",
+    "image": "assets/chrome@2x.png",
+    "imageOpaque": "assets/chrome-opaque@2x.png",
+    "width": 1120,
+    "height": 640,
+    "interiorRect": {
+      "x": 146,
+      "y": 66,
+      "width": 940,
+      "height": 568
+    },
+    "animations": [
+      {
+        "id": "visor-hud-scanlines",
+        "kind": "shader",
+        "rect": {
+          "x": 334,
+          "y": 14,
+          "width": 288,
+          "height": 44
+        },
+        "z": 1,
+        "params": {
+          "shader": {
+            "preset": "scanlines",
+            "color": "#36e2ff",
+            "intensity": 0.08,
+            "hz": 0.42
+          }
+        }
+      },
+      {
+        "id": "afterburner-amber-bloom",
+        "kind": "shader",
+        "rect": {
+          "x": 230,
+          "y": 514,
+          "width": 540,
+          "height": 26
+        },
+        "z": 1,
+        "params": {
+          "shader": {
+            "preset": "glow",
+            "color": "#ff9e2c",
+            "intensity": 0.30,
+            "hz": 0.52
+          }
+        }
+      },
+      {
+        "id": "wing-cyan-bloom",
+        "kind": "shader",
+        "rect": {
+          "x": 662,
+          "y": 14,
+          "width": 86,
+          "height": 42
+        },
+        "z": 1,
+        "phaseOffset": 0.5,
+        "params": {
+          "shader": {
+            "preset": "glow",
+            "color": "#36e2ff",
+            "intensity": 0.26,
+            "hz": 0.40
+          }
+        }
+      },
+      {
+        "id": "horizon-pitch-ladder",
+        "kind": "spriteAnim",
+        "rect": {
+          "x": 414,
+          "y": 14,
+          "width": 128,
+          "height": 44
+        },
+        "z": 2,
+        "params": {
+          "spriteAnim": {
+            "sheet": "assets/horizon-pitch-ladder.png",
+            "gridRows": 4,
+            "gridCols": 8,
+            "frameCount": 32,
+            "fps": 20.0,
+            "loop": "loop"
+          }
+        }
+      },
+      {
+        "id": "wingtip-chevron-leds-left",
+        "kind": "ledArray",
+        "rect": {
+          "x": 28,
+          "y": 156,
+          "width": 114,
+          "height": 28
+        },
+        "z": 2,
+        "params": {
+          "ledArray": {
+            "cellSize": 5.5,
+            "palette": [
+              "#101722",
+              "#36e2ff",
+              "#26180c",
+              "#ff9e2c"
+            ],
+            "pattern": {
+              "marquee": {
+                "cellsPerSecond": 10.0,
+                "windowSize": 2
+              }
+            },
+            "cells": [
+              { "x": 10.0, "y": 11.0, "defaultState": 0 },
+              { "x": 10.0, "y": 14.0, "defaultState": 2 },
+              { "x": 30.0, "y": 8.0, "defaultState": 0 },
+              { "x": 30.0, "y": 17.0, "defaultState": 2 },
+              { "x": 50.0, "y": 5.0, "defaultState": 0 },
+              { "x": 50.0, "y": 20.0, "defaultState": 2 },
+              { "x": 70.0, "y": 5.0, "defaultState": 0 },
+              { "x": 70.0, "y": 20.0, "defaultState": 2 },
+              { "x": 90.0, "y": 5.0, "defaultState": 0 },
+              { "x": 90.0, "y": 20.0, "defaultState": 2 }
+            ]
+          }
+        }
+      },
+      {
+        "id": "wingtip-chevron-leds-right",
+        "kind": "ledArray",
+        "rect": {
+          "x": 846,
+          "y": 78,
+          "width": 130,
+          "height": 34
+        },
+        "z": 2,
+        "phaseOffset": 0.4,
+        "params": {
+          "ledArray": {
+            "cellSize": 5.5,
+            "palette": [
+              "#26180c",
+              "#ff9e2c",
+              "#101722",
+              "#36e2ff"
+            ],
+            "pattern": {
+              "marquee": {
+                "cellsPerSecond": 10.0,
+                "windowSize": 2
+              }
+            },
+            "cells": [
+              { "x": 14.0, "y": 4.0, "defaultState": 0 },
+              { "x": 14.0, "y": 10.0, "defaultState": 2 },
+              { "x": 38.0, "y": 9.0, "defaultState": 0 },
+              { "x": 38.0, "y": 15.0, "defaultState": 2 },
+              { "x": 62.0, "y": 14.0, "defaultState": 0 },
+              { "x": 62.0, "y": 20.0, "defaultState": 2 },
+              { "x": 86.0, "y": 19.0, "defaultState": 0 },
+              { "x": 86.0, "y": 25.0, "defaultState": 2 },
+              { "x": 110.0, "y": 23.0, "defaultState": 0 },
+              { "x": 110.0, "y": 28.0, "defaultState": 2 }
+            ]
+          }
+        }
+      },
+      {
+        "id": "cockpit-wing-sparks",
+        "kind": "particle",
+        "rect": {
+          "x": 32,
+          "y": 154,
+          "width": 108,
+          "height": 32
+        },
+        "z": 3,
+        "params": {
+          "particle": {
+            "birthRate": 8.0,
+            "lifetime": 2.2,
+            "lifetimeRange": 0.6,
+            "velocity": 17.0,
+            "velocityRange": 7.0,
+            "emissionAngle": 0.0,
+            "emissionRange": 0.9,
+            "color": "#ff9e2cd8",
+            "scale": 0.36,
+            "scaleRange": 0.14,
+            "image": "assets/delta-spark.png",
+            "blendMode": "additive",
+            "spin": 0.9,
+            "spinRange": 1.5,
+            "yAcceleration": -3.0,
+            "scaleSpeed": -0.05
+          }
+        }
+      },
+      {
+        "id": "afterburner-sparks",
+        "kind": "particle",
+        "rect": {
+          "x": 664,
+          "y": 16,
+          "width": 82,
+          "height": 38
+        },
+        "z": 3,
+        "phaseOffset": 0.7,
+        "params": {
+          "particle": {
+            "birthRate": 8.0,
+            "lifetime": 2.1,
+            "lifetimeRange": 0.6,
+            "velocity": 16.0,
+            "velocityRange": 7.0,
+            "emissionAngle": 3.14159,
+            "emissionRange": 0.95,
+            "color": "#36e2ffcc",
+            "scale": 0.35,
+            "scaleRange": 0.14,
+            "image": "assets/delta-spark.png",
+            "blendMode": "additive",
+            "spin": -0.9,
+            "spinRange": 1.4,
+            "yAcceleration": -5.0,
+            "scaleSpeed": -0.04
+          }
+        }
+      }
+    ]
+  },
+  "layout": {
+    "windowControlsDock": {
+      "x": 208,
+      "y": 20,
+      "width": 90,
+      "height": 28
+    },
+    "dragRects": [
+      { "x": 334, "y": 24, "width": 374, "height": 36 },
+      { "x": 64, "y": 152, "width": 84, "height": 42 },
+      { "x": 780, "y": 66, "width": 72, "height": 22 },
+      { "x": 856, "y": 82, "width": 58, "height": 22 },
+      { "x": 920, "y": 96, "width": 54, "height": 18 }
+    ],
+    "islands": {
+      "channels": {
+        "rect": { "x": 730, "y": 88, "width": 356, "height": 386 },
+        "padding": { "top": 62, "right": 90, "bottom": 42, "left": 50 },
+        "path": [
+          {
+            "points": [
+              { "x": 772, "y": 88 },
+              { "x": 1086, "y": 148 },
+              { "x": 1058, "y": 326 },
+              { "x": 1004, "y": 448 },
+              { "x": 730, "y": 474 }
+            ]
+          }
+        ]
+      },
+      "screen": {
+        "rect": { "x": 146, "y": 66, "width": 590, "height": 408 },
+        "padding": { "top": 16, "right": 56, "bottom": 16, "left": 60 },
+        "path": [
+          {
+            "points": [
+              { "x": 156, "y": 66 },
+              { "x": 726, "y": 66 },
+              { "x": 736, "y": 88 },
+              { "x": 694, "y": 474 },
+              { "x": 192, "y": 474 },
+              { "x": 146, "y": 88 }
+            ]
+          }
+        ]
+      },
+      "composer": {
+        "rect": { "x": 204, "y": 514, "width": 592, "height": 120 },
+        "padding": { "top": 11, "right": 44, "bottom": 11, "left": 44 },
+        "path": [
+          {
+            "points": [
+              { "x": 224, "y": 514 },
+              { "x": 776, "y": 514 },
+              { "x": 796, "y": 538 },
+              { "x": 762, "y": 634 },
+              { "x": 238, "y": 634 },
+              { "x": 204, "y": 538 }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "surfaces": {
+    "window.background": {
+      "fill": { "kind": "color", "value": "#090d13c4" }
+    },
+    "window.titleBar": {
+      "fill": { "kind": "color", "value": "#101620bd" },
+      "border": { "color": "#2f4e6baa", "width": 1.0 },
+      "text": { "color": "#e8f3ff" }
+    },
+    "terminalContainer.padding": {
+      "fill": { "kind": "color", "value": "#090d13bf" },
+      "corner": 8,
+      "border": { "color": "#21384f99", "width": 1.0 }
+    },
+    "tabBar.container": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "vertical",
+        "stops": [
+          { "offset": 0, "color": "#121926bd" },
+          { "offset": 1, "color": "#0b1018c4" }
+        ]
+      },
+      "border": { "color": "#29445f99", "width": 1.0 },
+      "corner": 8
+    },
+    "tabBar.tab.active": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "vertical",
+        "stops": [
+          { "offset": 0, "color": "#19334dcc" },
+          { "offset": 1, "color": "#102133cc" }
+        ]
+      },
+      "corner": 6,
+      "border": { "color": "#36e2ff", "width": 1.0 },
+      "text": { "color": "#f5faff" }
+    },
+    "tabBar.tab.idle": {
+      "fill": { "kind": "color", "value": "#0e141fb8" },
+      "corner": 6,
+      "border": { "color": "#25394f99", "width": 1.0 },
+      "text": { "color": "#b2cce6" }
+    },
+    "tabBar.tab.hover": {
+      "fill": { "kind": "color", "value": "#172336a6" },
+      "corner": 6,
+      "border": { "color": "#ff9e2c", "width": 1.0 },
+      "text": { "color": "#e8f3ff" }
+    },
+    "tabBar.tab.pressed": {
+      "fill": { "kind": "color", "value": "#1d2e47cc" },
+      "corner": 6,
+      "border": { "color": "#36e2ff", "width": 1.2 },
+      "text": { "color": "#ffffff" }
+    },
+    "tabBar.tab.permission": {
+      "fill": { "kind": "color", "value": "#422b12cc" },
+      "corner": 6,
+      "border": { "color": "#ff9e2c", "width": 1.5 },
+      "text": { "color": "#fff1db" }
+    },
+    "tabBar.tab.unreadMarker": {
+      "fill": { "kind": "color", "value": "#36e2ff" },
+      "corner": 4
+    },
+    "tabBar.tab.normal": {
+      "fill": { "kind": "color", "value": "#101824b8" },
+      "corner": 6,
+      "border": { "color": "#36e2ff88", "width": 1.0 },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#36e2ff", "width": 1.2 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#4a3014cc" },
+          "border": { "color": "#ff9e2c", "width": 1.5 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#4f1c20cc" },
+          "border": { "color": "#ff6363", "width": 1.5 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#271d45cc" },
+          "border": { "color": "#b388ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.container": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "vertical",
+        "stops": [
+          { "offset": 0, "color": "#0d131dbd" },
+          { "offset": 1, "color": "#090d13c4" }
+        ]
+      },
+      "corner": 8
+    },
+    "sidebar.sectionHeader": {
+      "fill": { "kind": "color", "value": "#00000000" },
+      "text": { "color": "#94c4ec" },
+      "font": { "family": "SF Mono", "size": 10, "weight": "bold" }
+    },
+    "sidebar.row.normal": {
+      "fill": { "kind": "color", "value": "#0f1724b8" },
+      "corner": 6,
+      "border": { "color": "#1e334a99", "width": 1.0 },
+      "text": { "color": "#d8ebff" },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#36e2ff", "width": 1.0 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#422b12cc" },
+          "border": { "color": "#ff9e2c", "width": 1.8 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#47191dcc" },
+          "border": { "color": "#ff6363", "width": 1.8 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#241b40cc" },
+          "border": { "color": "#b388ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.row.selected": {
+      "fill": {
+        "kind": "gradient",
+        "direction": "horizontal",
+        "stops": [
+          { "offset": 0, "color": "#19334dcc" },
+          { "offset": 1, "color": "#2b2016cc" }
+        ]
+      },
+      "corner": 6,
+      "border": { "color": "#36e2ff", "width": 1.2 },
+      "text": { "color": "#f5faff" },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#36e2ff", "width": 1.4 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#4c3214d8" },
+          "border": { "color": "#ff9e2c", "width": 2.0 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#541e22d8" },
+          "border": { "color": "#ff6363", "width": 2.0 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#2d214dd8" },
+          "border": { "color": "#cbb0ff", "width": 1.4 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.row.hover": {
+      "fill": { "kind": "color", "value": "#152233a6" },
+      "corner": 6,
+      "border": { "color": "#ff9e2c", "width": 1.0 },
+      "text": { "color": "#e8f3ff" },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "border": { "color": "#36e2ff", "width": 1.2 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#472f14cc" },
+          "border": { "color": "#ff9e2c", "width": 1.8 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#4d1b1fcc" },
+          "border": { "color": "#ff6363", "width": 1.8 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#281e45cc" },
+          "border": { "color": "#b388ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "sidebar.row.pressed": {
+      "fill": { "kind": "color", "value": "#1b2d45cc" },
+      "corner": 6,
+      "border": { "color": "#36e2ff", "width": 1.2 },
+      "text": { "color": "#ffffff" }
+    },
+    "sidebar.row.indicator": {
+      "fill": { "kind": "color", "value": "#36e2ff" },
+      "corner": 4,
+      "border": { "color": "#9ef1ff", "width": 1.0 },
+      "marker": { "symbol": "•" },
+      "states": [
+        {
+          "name": "running",
+          "match": { "agentState": 1, "channelConnectionState": 0 },
+          "fill": { "kind": "color", "value": "#36e2ff" },
+          "border": { "color": "#9ef1ff", "width": 1.0 },
+          "marker": { "symbol": "▷" }
+        },
+        {
+          "name": "needs-approval",
+          "match": { "channelConnectionState": 1 },
+          "fill": { "kind": "color", "value": "#ff9e2c" },
+          "border": { "color": "#ffd29e", "width": 2.0 },
+          "marker": { "symbol": "!" }
+        },
+        {
+          "name": "error",
+          "match": { "channelConnectionState": 2 },
+          "fill": { "kind": "color", "value": "#ff6363" },
+          "border": { "color": "#ffb5b5", "width": 2.0 },
+          "marker": { "symbol": "×" }
+        },
+        {
+          "name": "stale",
+          "match": { "channelConnectionState": 3 },
+          "fill": { "kind": "color", "value": "#b388ff" },
+          "border": { "color": "#dfd0ff", "width": 1.2 },
+          "marker": { "symbol": "◌" }
+        }
+      ]
+    },
+    "inputBox.container": {
+      "fill": { "kind": "color", "value": "#0e1520b8" },
+      "border": { "color": "#36e2ff70", "width": 1.0 },
+      "corner": 12,
+      "shadow": {
+        "color": "#000000",
+        "opacity": 0.35,
+        "blur": 10,
+        "offsetX": 0,
+        "offsetY": 2
+      }
+    },
+    "inputBox.field": {
+      "fill": { "kind": "color", "value": "#090d13c8" },
+      "border": { "color": "#29445faa", "width": 1.0 },
+      "corner": 8,
+      "text": { "color": "#e8f3ff" }
+    },
+    "inputBox.placeholder": {
+      "text": { "color": "#8cb4d8" }
+    },
+    "sessionLauncher.container": {
+      "fill": { "kind": "color", "value": "#0c121bbf" },
+      "border": { "color": "#29445f88", "width": 1.0 }
+    },
+    "sessionLauncher.row": {
+      "fill": { "kind": "color", "value": "#111a26b8" },
+      "corner": 6,
+      "text": { "color": "#dcecff" }
+    },
+    "sessionLauncher.button.normal": {
+      "fill": { "kind": "color", "value": "#13203099" },
+      "border": { "color": "#36e2ff66", "width": 1.0 },
+      "corner": 6,
+      "text": { "color": "#e8f3ff" }
+    },
+    "sessionLauncher.button.hover": {
+      "fill": { "kind": "color", "value": "#1a2d45cc" },
+      "border": { "color": "#36e2ff", "width": 1.0 },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    },
+    "sessionLauncher.button.pressed": {
+      "fill": { "kind": "color", "value": "#223b59e0" },
+      "border": { "color": "#ff9e2c", "width": 1.2 },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    },
+    "splitPane.divider": {
+      "fill": { "kind": "color", "value": "#2f4e6b99" }
+    },
+    "settings.panel": {
+      "fill": { "kind": "color", "value": "#0d141fe6" },
+      "border": { "color": "#36e2ff80", "width": 1.0 },
+      "corner": 10,
+      "text": { "color": "#e8f3ff" }
+    },
+    "dialog.container": {
+      "fill": { "kind": "color", "value": "#0d141fe6" },
+      "border": { "color": "#ff9e2c99", "width": 1.0 },
+      "corner": 10,
+      "text": { "color": "#e8f3ff" }
+    },
+    "readerPanel.titleBar": {
+      "fill": { "kind": "color", "value": "#121b29eb" },
+      "border": { "color": "#2f4e6b", "width": 1.0 },
+      "text": { "color": "#e8f3ff" }
+    },
+    "readerPanel.background": {
+      "fill": { "kind": "color", "value": "#090d13e0" },
+      "text": { "color": "#e8f3ff" }
+    },
+    "readerPanel.closeButton.normal": {
+      "fill": { "kind": "color", "value": "#162233" },
+      "corner": 6,
+      "text": { "color": "#9dc0e0" }
+    },
+    "readerPanel.closeButton.hover": {
+      "fill": { "kind": "color", "value": "#273b57" },
+      "border": { "color": "#36e2ff", "width": 1.0 },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    },
+    "readerPanel.closeButton.pressed": {
+      "fill": { "kind": "color", "value": "#334d70" },
+      "corner": 6,
+      "text": { "color": "#ffffff" }
+    }
+  }
+}
