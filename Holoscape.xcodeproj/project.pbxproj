@@ -427,6 +427,16 @@
 		B2E2978D35406FD4A76AADA8 /* SkinEngineCacheDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C579EC04E5C7FAB439AA0649 /* SkinEngineCacheDirectoryTests.swift */; };
 		4526B0D5038DEEA18D2FA6D4 /* TabTimerDisplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80561FCF8105557F44AC680 /* TabTimerDisplayTests.swift */; };
 		5280857057C3F0C87B990A2C /* TerminalFileInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F570D8E80E15179A643F3F4 /* TerminalFileInputTests.swift */; };
+		7FD58A2B9295421955BE3B8A /* MainWindowController+BugReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658C9E5835B0554CB5488247 /* MainWindowController+BugReport.swift */; };
+		5D62EB73CE00EDDC585A1F47 /* MainWindowController+Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15446C685AAB1DE648C724C /* MainWindowController+Composer.swift */; };
+		B5EC11FD7519682DAB35EFF1 /* MainWindowController+SkinLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2BDFC0E9CC0A58F8B84CA32 /* MainWindowController+SkinLayout.swift */; };
+		B63CDB0506CFE0BDF3F205A8 /* PTYBrokerChannelLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43B3C20F7041C4FFCE4871CD /* PTYBrokerChannelLifecycle.swift */; };
+		800F320BF4447835DDBFD8B3 /* TextChannelSkinApplier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447BBE8A3D949BE53C890E1C /* TextChannelSkinApplier.swift */; };
+		5110A510A4833D96B7763A7E /* FreeformIslandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2806CFBFD95F321B730F6063 /* FreeformIslandView.swift */; };
+		AD0BF81B079E67271998323F /* FuturisticSkinsIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBACA2CD2BE50C1C2B42BE12 /* FuturisticSkinsIntegrationTests.swift */; };
+		F5DB4C9BBE47FB2BC68F4691 /* HoloscapeTerminalViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84801BDB150B8830F2CEE153 /* HoloscapeTerminalViewTests.swift */; };
+		3073F8F0E20541A12225FA3D /* SplitPaneManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A296C8EE6A60EAA6EA59503F /* SplitPaneManagerTests.swift */; };
+		B9B7BE701D045E23660B36C2 /* SurfaceTranslucencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D9F661B7485BD07950B6BB /* SurfaceTranslucencyTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -950,6 +960,16 @@
 		C579EC04E5C7FAB439AA0649 /* SkinEngineCacheDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkinEngineCacheDirectoryTests.swift; sourceTree = "<group>"; };
 		E80561FCF8105557F44AC680 /* TabTimerDisplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabTimerDisplayTests.swift; sourceTree = "<group>"; };
 		1F570D8E80E15179A643F3F4 /* TerminalFileInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalFileInputTests.swift; sourceTree = "<group>"; };
+		658C9E5835B0554CB5488247 /* MainWindowController+BugReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+BugReport.swift"; sourceTree = "<group>"; };
+		A15446C685AAB1DE648C724C /* MainWindowController+Composer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+Composer.swift"; sourceTree = "<group>"; };
+		B2BDFC0E9CC0A58F8B84CA32 /* MainWindowController+SkinLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainWindowController+SkinLayout.swift"; sourceTree = "<group>"; };
+		43B3C20F7041C4FFCE4871CD /* PTYBrokerChannelLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PTYBrokerChannelLifecycle.swift"; sourceTree = "<group>"; };
+		447BBE8A3D949BE53C890E1C /* TextChannelSkinApplier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TextChannelSkinApplier.swift"; sourceTree = "<group>"; };
+		2806CFBFD95F321B730F6063 /* FreeformIslandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FreeformIslandView.swift"; sourceTree = "<group>"; };
+		FBACA2CD2BE50C1C2B42BE12 /* FuturisticSkinsIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuturisticSkinsIntegrationTests.swift"; sourceTree = "<group>"; };
+		84801BDB150B8830F2CEE153 /* HoloscapeTerminalViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HoloscapeTerminalViewTests.swift"; sourceTree = "<group>"; };
+		A296C8EE6A60EAA6EA59503F /* SplitPaneManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SplitPaneManagerTests.swift"; sourceTree = "<group>"; };
+		E1D9F661B7485BD07950B6BB /* SurfaceTranslucencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SurfaceTranslucencyTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1193,6 +1213,10 @@
 				C579EC04E5C7FAB439AA0649 /* SkinEngineCacheDirectoryTests.swift */,
 				E80561FCF8105557F44AC680 /* TabTimerDisplayTests.swift */,
 				1F570D8E80E15179A643F3F4 /* TerminalFileInputTests.swift */,
+				FBACA2CD2BE50C1C2B42BE12 /* FuturisticSkinsIntegrationTests.swift */,
+				84801BDB150B8830F2CEE153 /* HoloscapeTerminalViewTests.swift */,
+				A296C8EE6A60EAA6EA59503F /* SplitPaneManagerTests.swift */,
+				E1D9F661B7485BD07950B6BB /* SurfaceTranslucencyTests.swift */,
 			);
 			path = Unit;
 			sourceTree = "<group>";
@@ -1502,6 +1526,11 @@
 				B1AA52D7A2C19C3BF0AF1619 /* GroupChatChannelController.swift */,
 				C123AA0EBEFD4A61BEC954A2 /* MainWindowController.swift */,
 				B297D1A513E44F127685608B /* MainWindowController+ChromeMode.swift */,
+				658C9E5835B0554CB5488247 /* MainWindowController+BugReport.swift */,
+				A15446C685AAB1DE648C724C /* MainWindowController+Composer.swift */,
+				B2BDFC0E9CC0A58F8B84CA32 /* MainWindowController+SkinLayout.swift */,
+				43B3C20F7041C4FFCE4871CD /* PTYBrokerChannelLifecycle.swift */,
+				447BBE8A3D949BE53C890E1C /* TextChannelSkinApplier.swift */,
 				AE055B420E194CE8ED4F8FF0 /* MCPChannelController.swift */,
 				2A1B3C4D5E6F7890ABCDEF12 /* MarkdownDocumentReaderController.swift */,
 				B2D4682E27FDFE715E676E8A /* ReaderModeController.swift */,
@@ -1520,6 +1549,7 @@
 				D28B375D11B351381022CBC3 /* ChannelVesselView.swift */,
 				56FD45CFB61961709FF903ED /* ChromeDebugOverlay.swift */,
 				04690FBBA92C033F291D371C /* ChromeHostView.swift */,
+				2806CFBFD95F321B730F6063 /* FreeformIslandView.swift */,
 				32889C593C7BA532FC5E0ACB /* HoloscapeTerminalView.swift */,
 				841900000000000000000001 /* HoverTrackingButton.swift */,
 				60E2640C327CEFE619F66E23 /* InputBoxView.swift */,
@@ -2012,6 +2042,10 @@
 				B2E2978D35406FD4A76AADA8 /* SkinEngineCacheDirectoryTests.swift in Sources */,
 				4526B0D5038DEEA18D2FA6D4 /* TabTimerDisplayTests.swift in Sources */,
 				5280857057C3F0C87B990A2C /* TerminalFileInputTests.swift in Sources */,
+				AD0BF81B079E67271998323F /* FuturisticSkinsIntegrationTests.swift in Sources */,
+				F5DB4C9BBE47FB2BC68F4691 /* HoloscapeTerminalViewTests.swift in Sources */,
+				3073F8F0E20541A12225FA3D /* SplitPaneManagerTests.swift in Sources */,
+				B9B7BE701D045E23660B36C2 /* SurfaceTranslucencyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2255,6 +2289,12 @@
 				F3D5BA98AE05C008E0A928BC /* ScrollbackMaintenanceFormatting.swift in Sources */,
 				A1DA1AC205E9EEE536061C75 /* TerminalFileInput.swift in Sources */,
 				9C39233803E33DAC73F813B9 /* TerminalOutputStatusDetector.swift in Sources */,
+				7FD58A2B9295421955BE3B8A /* MainWindowController+BugReport.swift in Sources */,
+				5D62EB73CE00EDDC585A1F47 /* MainWindowController+Composer.swift in Sources */,
+				B5EC11FD7519682DAB35EFF1 /* MainWindowController+SkinLayout.swift in Sources */,
+				B63CDB0506CFE0BDF3F205A8 /* PTYBrokerChannelLifecycle.swift in Sources */,
+				800F320BF4447835DDBFD8B3 /* TextChannelSkinApplier.swift in Sources */,
+				5110A510A4833D96B7763A7E /* FreeformIslandView.swift in Sources */,
 				E244F3316701C5C4E7F3ECF2 /* ScrollbackMaintenanceWindowController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
