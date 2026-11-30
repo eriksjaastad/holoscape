@@ -5,6 +5,8 @@ import XCTest
 @MainActor
 class HoloscapeUITestCase: XCTestCase {
     var app: XCUIApplication!
+    private var isolatedConfigDirectory: URL?
+    private var ownedIsolatedConfigDirectories = Set<URL>()
 
     /// Per-test random port eliminates the API timing race between test runs.
     /// Each test gets its own port so there's no contention with a dying app.
@@ -17,7 +19,9 @@ class HoloscapeUITestCase: XCTestCase {
         Self.currentAPIBase = "http://127.0.0.1:\(apiPort)"
         app = XCUIApplication()
         configureAppForLaunch(app)
+        try isolateAppForUITesting(app)
         app.launchArguments.append("--ui-testing")
+        app.launchArguments.append("--ephemeral-broker")
         app.launchArguments += ["--api-port", "\(apiPort)"]
         app.launch()
 
@@ -29,11 +33,59 @@ class HoloscapeUITestCase: XCTestCase {
 
     override func tearDownWithError() throws {
         app.terminate()
+        let terminationDeadline = Date().addingTimeInterval(10)
+        while app.state != .notRunning, Date() < terminationDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(
+            app.state,
+            .notRunning,
+            "UI-test app must finish ephemeral broker shutdown before its isolated config is deleted"
+        )
+        if app.state == .notRunning {
+            for directory in ownedIsolatedConfigDirectories where FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.removeItem(at: directory)
+            }
+        }
+        isolatedConfigDirectory = nil
+        ownedIsolatedConfigDirectories.removeAll()
     }
 
     /// Subclasses can inject launch environment/arguments before the shared
     /// UI-test flags are appended and the app is launched.
     func configureAppForLaunch(_ app: XCUIApplication) {
+    }
+
+    /// Every UI-test process gets a private config namespace so broker sessions,
+    /// scrollback, sockets, and app state never touch the user's real files.
+    func isolateAppForUITesting(_ application: XCUIApplication) throws {
+        if application.launchEnvironment["HOLOSCAPE_CONFIG_DIR"] != nil { return }
+        if isolatedConfigDirectory == nil {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("HoloscapeUITests", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            isolatedConfigDirectory = directory
+            registerOwnedIsolatedConfigDirectory(directory)
+        }
+        application.launchEnvironment["HOLOSCAPE_CONFIG_DIR"] = isolatedConfigDirectory?.path
+    }
+
+    /// Registers a temporary namespace created by this test harness. Caller-
+    /// supplied config roots are never deleted merely because the app used them.
+    func registerOwnedIsolatedConfigDirectory(_ directory: URL) {
+        ownedIsolatedConfigDirectories.insert(directory.standardizedFileURL)
+    }
+
+    func replaceApplicationPreservingLaunchConfiguration() {
+        let replacement = XCUIApplication()
+        replacement.launchArguments = app.launchArguments
+        replacement.launchEnvironment = app.launchEnvironment
+        app = replacement
+    }
+
+    func copyLaunchEnvironment(to replacement: XCUIApplication) {
+        replacement.launchEnvironment = app.launchEnvironment
     }
 
     // MARK: - Channel Helpers

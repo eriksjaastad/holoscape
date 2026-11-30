@@ -103,8 +103,7 @@ final class WindowManagementUITests: HoloscapeUITestCase {
     }
 
     func testPersistedBundledV4SkinLaunchKeepsWindowUsable() throws {
-        let configDir = try relaunchWithPersistedSkin("HoloscapeClassic-live")
-        defer { try? FileManager.default.removeItem(at: configDir) }
+        _ = try relaunchWithPersistedSkin("HoloscapeClassic-live")
 
         let window = app.windows["Holoscape"]
         XCTAssertTrue(window.waitForExistence(timeout: 5))
@@ -115,8 +114,7 @@ final class WindowManagementUITests: HoloscapeUITestCase {
     }
 
     func testSwitchingFromPersistedV4SkinToDefaultRestoresTitledWindowBehavior() throws {
-        let configDir = try relaunchWithPersistedSkin("HoloscapeClassic-live")
-        defer { try? FileManager.default.removeItem(at: configDir) }
+        _ = try relaunchWithPersistedSkin("HoloscapeClassic-live")
 
         openSettings()
         let settingsWindow = app.windows["Appearance Settings"]
@@ -141,8 +139,7 @@ final class WindowManagementUITests: HoloscapeUITestCase {
     }
 
     func testChromeModeDetachedMinimizeRestoreWorks() throws {
-        let configDir = try relaunchWithPersistedSkin("HoloscapeClassic-live")
-        defer { try? FileManager.default.removeItem(at: configDir) }
+        _ = try relaunchWithPersistedSkin("HoloscapeClassic-live")
 
         let window = app.windows["Holoscape"]
         let minimize = window.buttons["chrome-minimize-button"]
@@ -156,8 +153,7 @@ final class WindowManagementUITests: HoloscapeUITestCase {
     }
 
     func testChromeModeDetachedGreenButtonKeepsWindowResponsive() throws {
-        let configDir = try relaunchWithPersistedSkin("HoloscapeClassic-live")
-        defer { try? FileManager.default.removeItem(at: configDir) }
+        _ = try relaunchWithPersistedSkin("HoloscapeClassic-live")
 
         let window = app.windows["Holoscape"]
         let green = window.buttons["chrome-zoom-button"]
@@ -194,8 +190,7 @@ final class WindowManagementUITests: HoloscapeUITestCase {
     }
 
     func testChromeModeDetachedCloseButtonClosesWindow() throws {
-        let configDir = try relaunchWithPersistedSkin("HoloscapeClassic-live")
-        defer { try? FileManager.default.removeItem(at: configDir) }
+        _ = try relaunchWithPersistedSkin("HoloscapeClassic-live")
 
         let window = app.windows["Holoscape"]
         let closeButton = window.buttons["chrome-close-button"]
@@ -354,6 +349,7 @@ final class WindowManagementUITests: HoloscapeUITestCase {
         let configDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("holoscape-window-management-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+        registerOwnedIsolatedConfigDirectory(configDir)
 
         let configJSON = """
         {
