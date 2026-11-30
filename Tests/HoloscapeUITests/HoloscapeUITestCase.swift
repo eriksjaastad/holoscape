@@ -6,6 +6,7 @@ import XCTest
 class HoloscapeUITestCase: XCTestCase {
     var app: XCUIApplication!
     private var isolatedConfigDirectory: URL?
+    private var ownedIsolatedConfigDirectories = Set<URL>()
 
     /// Per-test random port eliminates the API timing race between test runs.
     /// Each test gets its own port so there's no contention with a dying app.
@@ -42,18 +43,12 @@ class HoloscapeUITestCase: XCTestCase {
             "UI-test app must finish ephemeral broker shutdown before its isolated config is deleted"
         )
         if app.state == .notRunning {
-            var cleanupDirectories = Set<URL>()
-            if let isolatedConfigDirectory {
-                cleanupDirectories.insert(isolatedConfigDirectory.standardizedFileURL)
-            }
-            if let activePath = app.launchEnvironment["HOLOSCAPE_CONFIG_DIR"], !activePath.isEmpty {
-                cleanupDirectories.insert(URL(fileURLWithPath: activePath, isDirectory: true).standardizedFileURL)
-            }
-            for directory in cleanupDirectories where FileManager.default.fileExists(atPath: directory.path) {
+            for directory in ownedIsolatedConfigDirectories where FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.removeItem(at: directory)
             }
         }
         isolatedConfigDirectory = nil
+        ownedIsolatedConfigDirectories.removeAll()
     }
 
     /// Subclasses can inject launch environment/arguments before the shared
@@ -71,8 +66,15 @@ class HoloscapeUITestCase: XCTestCase {
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             isolatedConfigDirectory = directory
+            registerOwnedIsolatedConfigDirectory(directory)
         }
         application.launchEnvironment["HOLOSCAPE_CONFIG_DIR"] = isolatedConfigDirectory?.path
+    }
+
+    /// Registers a temporary namespace created by this test harness. Caller-
+    /// supplied config roots are never deleted merely because the app used them.
+    func registerOwnedIsolatedConfigDirectory(_ directory: URL) {
+        ownedIsolatedConfigDirectories.insert(directory.standardizedFileURL)
     }
 
     func replaceApplicationPreservingLaunchConfiguration() {

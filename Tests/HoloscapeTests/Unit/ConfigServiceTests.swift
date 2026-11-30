@@ -121,6 +121,48 @@ final class ConfigServiceTests: XCTestCase {
         }
     }
 
+    func testUITestLaunchRejectsCaseAliasBeforeProductionRootExists() throws {
+        let root = temporaryConfigDir()
+        let home = root.appendingPathComponent("home", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let volumeIsCaseSensitive = try home.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            .volumeSupportsCaseSensitiveNames ?? true
+        guard !volumeIsCaseSensitive else {
+            throw XCTSkip("Case-alias regression requires a case-insensitive filesystem")
+        }
+
+        let productionConfig = ConfigService.defaultConfigDirectory(environment: [:], homeDirectory: home)
+        let productionBroker = ConfigService.canonicalDirectoryURL(
+            home.appendingPathComponent("Library/Application Support/Holoscape", isDirectory: true)
+        )
+        let aliases = [
+            (
+                productionConfig,
+                productionConfig.deletingLastPathComponent().appendingPathComponent(".HOLOSCAPE")
+            ),
+            (
+                productionBroker,
+                productionBroker.deletingLastPathComponent().appendingPathComponent("holoscape")
+            ),
+        ]
+
+        for (production, alias) in aliases {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: production.path))
+            XCTAssertThrowsError(
+                try ConfigService.validateAutomatedLaunchIsolation(
+                    arguments: ["Holoscape", "--ui-testing"],
+                    environment: ["HOLOSCAPE_CONFIG_DIR": alias.path],
+                    homeDirectory: home
+                )
+            ) { error in
+                XCTAssertEqual(
+                    error as? ConfigService.AutomatedLaunchIsolationError,
+                    .productionConfigDirectory(production.path)
+                )
+            }
+        }
+    }
+
     func testUITestLaunchAcceptsDisposableConfigDirectory() throws {
         let root = temporaryConfigDir()
         let home = root.appendingPathComponent("home", isDirectory: true)

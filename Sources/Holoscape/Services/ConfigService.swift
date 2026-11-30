@@ -103,15 +103,31 @@ class ConfigService {
 
     private static func directoriesReferToSameLocation(_ lhs: URL, _ rhs: URL) -> Bool {
         if lhs == rhs { return true }
-        guard let lhsAttributes = try? FileManager.default.attributesOfItem(atPath: lhs.path),
-              let rhsAttributes = try? FileManager.default.attributesOfItem(atPath: rhs.path),
-              let lhsDevice = lhsAttributes[.systemNumber] as? NSNumber,
-              let rhsDevice = rhsAttributes[.systemNumber] as? NSNumber,
-              let lhsInode = lhsAttributes[.systemFileNumber] as? NSNumber,
-              let rhsInode = rhsAttributes[.systemFileNumber] as? NSNumber else {
-            return false
+        if let lhsAttributes = try? FileManager.default.attributesOfItem(atPath: lhs.path),
+           let rhsAttributes = try? FileManager.default.attributesOfItem(atPath: rhs.path),
+           let lhsDevice = lhsAttributes[.systemNumber] as? NSNumber,
+           let rhsDevice = rhsAttributes[.systemNumber] as? NSNumber,
+           let lhsInode = lhsAttributes[.systemFileNumber] as? NSNumber,
+           let rhsInode = rhsAttributes[.systemFileNumber] as? NSNumber,
+           lhsDevice == rhsDevice, lhsInode == rhsInode {
+            return true
         }
-        return lhsDevice == rhsDevice && lhsInode == rhsInode
+        guard lhs.path.caseInsensitiveCompare(rhs.path) == .orderedSame else { return false }
+        // The protected leaf may not exist yet, so ask its deepest existing
+        // ancestor which name-comparison rules the containing volume uses.
+        // Fail closed if the filesystem cannot report that capability.
+        return volumeSupportsCaseSensitiveNames(at: lhs) != true
+    }
+
+    private static func volumeSupportsCaseSensitiveNames(at directory: URL) -> Bool? {
+        var ancestor = directory.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: ancestor.path) {
+            let parent = ancestor.deletingLastPathComponent()
+            guard parent.path != ancestor.path else { return nil }
+            ancestor = parent
+        }
+        return try? ancestor.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            .volumeSupportsCaseSensitiveNames
     }
 
     /// Resolves the deepest existing ancestor before restoring missing path
