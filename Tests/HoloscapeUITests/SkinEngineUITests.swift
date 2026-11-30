@@ -11,6 +11,7 @@ final class SkinEngineUITests: HoloscapeUITestCase {
 
         // Create a test skin directory and skin.json before launching app
         try FileManager.default.createDirectory(at: skinsDir, withIntermediateDirectories: true)
+        registerOwnedIsolatedConfigDirectory(configDir)
         let skinJson = """
         {
             "name": "Test Skin",
@@ -32,14 +33,6 @@ final class SkinEngineUITests: HoloscapeUITestCase {
 
     override func configureAppForLaunch(_ app: XCUIApplication) {
         app.launchEnvironment["HOLOSCAPE_CONFIG_DIR"] = configDir.path
-    }
-
-    override func tearDownWithError() throws {
-        // Call super to terminate the app
-        try super.tearDownWithError()
-
-        // Clean up isolated config/skin directory
-        try? FileManager.default.removeItem(at: configDir)
     }
 
     // MARK: - Skin Discovery

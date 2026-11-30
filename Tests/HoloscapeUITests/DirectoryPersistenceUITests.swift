@@ -1,9 +1,6 @@
 import XCTest
 
 final class DirectoryPersistenceUITests: HoloscapeUITestCase {
-
-    private var testConfigDir: String?
-
     /// Override setUp to give each test an isolated config directory and
     /// enable channel persistence from the *first* launch. The base class
     /// appends --ui-testing but not --restore-channels, and the save guard
@@ -16,34 +13,22 @@ final class DirectoryPersistenceUITests: HoloscapeUITestCase {
         let apiPort = UInt16.random(in: 49152...60999)
         Self.currentAPIBase = "http://127.0.0.1:\(apiPort)"
 
-        let dir = "/tmp/holoscape-test-config-\(apiPort)"
-        try? FileManager.default.removeItem(atPath: dir)
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        testConfigDir = dir
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("holoscape-directory-persistence-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        registerOwnedIsolatedConfigDirectory(configDirectory)
 
         app = XCUIApplication()
         app.launchArguments.append("--ui-testing")
         app.launchArguments.append("--ephemeral-broker")
         app.launchArguments += ["--api-port", "\(apiPort)"]
         app.launchArguments.append("--restore-channels")
-        app.launchEnvironment["HOLOSCAPE_CONFIG_DIR"] = dir
+        app.launchEnvironment["HOLOSCAPE_CONFIG_DIR"] = configDirectory.path
         app.launch()
 
         let window = app.windows["Holoscape"]
         XCTAssertTrue(window.waitForExistence(timeout: 10), "App window should appear after launch")
         XCTAssertTrue(ensureSidebarVisible(), "Sidebar should be visible after launch")
-    }
-
-    override func tearDownWithError() throws {
-        app.terminate()
-        let terminationDeadline = Date().addingTimeInterval(10)
-        while app.state != .notRunning, Date() < terminationDeadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        }
-        XCTAssertEqual(app.state, .notRunning)
-        if app.state == .notRunning, let dir = testConfigDir {
-            try FileManager.default.removeItem(atPath: dir)
-        }
     }
 
     // MARK: - CD Changes Label
