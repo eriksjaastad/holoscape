@@ -171,6 +171,11 @@ struct LoadedSkin {
     /// is supported by the current runtime milestone.
     let layout: SkinLayoutDescriptor?
 
+    /// Decoded skin manifest (`nil` for `.defaults`). Used by
+    /// `MainWindowController.reloadSkin` to apply v1 palette/background
+    /// overrides cleanly without re-reading `skin.json`.
+    let manifest: SkinDefinition?
+
     /// Sentinel returned when the requested skin is `"Default"` — lets
     /// callers treat Default as "no skin loaded" without a special case.
     ///
@@ -192,7 +197,8 @@ struct LoadedSkin {
         baseImage: nil,
         chromeSHA: nil,
         chromeValidation: nil,
-        layout: nil
+        layout: nil,
+        manifest: nil
     )
 }
 
@@ -609,12 +615,6 @@ class SkinEngine {
     ///
     /// When density mode is `.off`, returns the input unchanged — the skin
     /// engine is fully bypassed in that mode.
-    ///
-    /// TODO (Task 8.1): When image loading lands in SkinEngine, check
-    /// `densityModeManager?.shouldRenderImages()` at the loadImages call
-    /// site and substitute color fallbacks when false. That's the correct
-    /// insertion point per the plan — retrofitting SkinContext (which is
-    /// immutable post-construction) would be wrong.
     func apply(skin: SkinDefinition, to config: AppearanceConfig) -> AppearanceConfig {
         guard densityModeManager?.isSkinActive() ?? true else {
             return config
@@ -623,15 +623,21 @@ class SkinEngine {
         var result = config
         if let bg = skin.windowBackground {
             result.backgroundColor = bg
+        } else if let fill = skin.surfaces?[SurfaceKey.windowBackground.rawValue]?.fill {
+            switch fill {
+            case .color(let surfaceBg):
+                result.backgroundColor = surfaceBg
+            case .gradient(_, let stops):
+                if let topStop = stops.min(by: { $0.offset < $1.offset }) {
+                    result.backgroundColor = topStop.color
+                }
+            case .image:
+                break
+            }
         }
         if let ansi = skin.ansiColors, ansi.count == 16 {
-            let names = [
-                "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
-                "brightBlack", "brightRed", "brightGreen", "brightYellow",
-                "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
-            ]
             var colors: [String: String] = result.ansiColors ?? [:]
-            for (i, name) in names.enumerated() {
+            for (i, name) in ColorTheme.ansiColorKeys.enumerated() {
                 colors[name] = ansi[i]
             }
             if let fg = skin.textForeground {
@@ -695,11 +701,11 @@ class SkinEngine {
     }
 
     /// Walk every surface in the manifest (top-level fill plus every
-    /// state-variant fill) and every chrome sprite-animation sheet,
-    /// extract image paths, validate each, and load the PNG via
-    /// `NSImage(contentsOfFile:)`. Returns a map keyed by the manifest's
-    /// relative path so callers can round-trip from a descriptor back to
-    /// the loaded image without re-resolving URLs.
+    /// state-variant fill) and every chrome sprite-animation sheet or
+    /// particle sprite image, extract image paths, validate each, and load
+    /// the PNG via `NSImage(contentsOfFile:)`. Returns a map keyed by the
+    /// manifest's relative path so callers can round-trip from a descriptor
+    /// back to the loaded image without re-resolving URLs.
     ///
     /// Files that parse-validate but fail to decode are logged and
     /// skipped so one bad asset doesn't wipe out the whole skin. A path
@@ -724,9 +730,17 @@ class SkinEngine {
 
         if let animations = manifest.chrome?.animations {
             for animation in animations {
-                if animation.kind == .spriteAnim,
-                   let sheet = animation.params.spriteAnim?.sheet {
-                    paths.insert(sheet)
+                switch animation.kind {
+                case .spriteAnim:
+                    if let sheet = animation.params.spriteAnim?.sheet {
+                        paths.insert(sheet)
+                    }
+                case .particle:
+                    if let image = animation.params.particle?.image, !image.isEmpty {
+                        paths.insert(image)
+                    }
+                case .ledArray, .shader:
+                    break
                 }
             }
         }
@@ -1190,7 +1204,17 @@ class SkinEngine {
         // Chrome-layer banner wins over v3 shape-validation banner
         // (the chrome path is the one the user is actively loading;
         // a shape-validation warning from v3 is stale context).
-        let effectiveBannerReason = chromeBannerReason ?? bannerReason
+        var effectiveLayout = manifest.layout
+        var islandsBannerReason: String? = nil
+        if loadedChrome == nil, effectiveLayout?.islands != nil {
+            if manifest.chrome == nil {
+                islandsBannerReason = "layout.islands requires v4 chrome; falling back to standard layout"
+                NSLog("SkinEngine: layout.islands ignored on '\(name)' because chrome is nil")
+            }
+            effectiveLayout?.islands = nil
+        }
+
+        let effectiveBannerReason = chromeBannerReason ?? islandsBannerReason ?? bannerReason
 
         return LoadedSkin(
             name: name,
@@ -1206,7 +1230,8 @@ class SkinEngine {
             baseImage: loadedBaseImage,
             chromeSHA: loadedChromeSHA,
             chromeValidation: loadedChromeValidation,
-            layout: manifest.layout
+            layout: effectiveLayout,
+            manifest: manifest
         )
     }
 

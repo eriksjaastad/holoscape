@@ -148,6 +148,37 @@ final class ChromeHostViewTests: XCTestCase {
             "sprite animation renderer must receive the already-loaded sheet image instead of installing an empty layer")
     }
 
+    func testParticleAnimationRendererReceivesLoadedCustomImageAndSwapsOnDiff() {
+        let spark = makeSizedNSImage(width: 24, height: 24)
+        let ember = makeSizedNSImage(width: 28, height: 28)
+        var chrome = makeChrome()
+        chrome.animations = [makeParticleDescriptor(id: "p", image: "assets/spark.png")]
+        let host = ChromeHostView(
+            chrome: chrome,
+            baseImage: makeFixtureImage(),
+            clock: nil,
+            animationImages: [
+                "assets/spark.png": spark,
+                "assets/ember.png": ember
+            ]
+        )
+
+        host.installAnimatedLayers(chrome.animations!)
+        let initialCell = (host.renderers.first as? ParticleLayerRenderer)?
+            .layer
+            .value(forKey: "emitterCells") as? [CAEmitterCell]
+        let initialCG = initialCell?.first?.contents as! CGImage
+        XCTAssertEqual(initialCG.width, 24)
+
+        host.diffAnimatedLayers([makeParticleDescriptor(id: "p", image: "assets/ember.png")])
+        let updatedCell = (host.renderers.first as? ParticleLayerRenderer)?
+            .layer
+            .value(forKey: "emitterCells") as? [CAEmitterCell]
+        let updatedCG = updatedCell?.first?.contents as! CGImage
+        XCTAssertEqual(updatedCG.width, 28,
+            "hot-reloading particle image path must resolve the updated sprite from animationImages")
+    }
+
     // MARK: - NSView overrides
 
     func testIsFlippedTrue() {
@@ -306,10 +337,29 @@ final class ChromeHostViewTests: XCTestCase {
 
     // MARK: - Test helpers
 
+    private func makeSizedNSImage(width: Int, height: Int) -> NSImage {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: width * 4,
+            bitsPerPixel: 32
+        )!
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.addRepresentation(rep)
+        return image
+    }
+
     private func makeParticleDescriptor(
         id: String,
         birthRate: Double = 10,
-        z: Int = 1
+        z: Int = 1,
+        image: String? = nil
     ) -> ChromeAnimationLayer {
         ChromeAnimationLayer(
             id: id,
@@ -320,7 +370,8 @@ final class ChromeHostViewTests: XCTestCase {
                 particle: ParticleParams(
                     birthRate: birthRate, lifetime: 2,
                     velocity: 20, emissionAngle: 0, emissionRange: 0,
-                    color: "#ffffff", scale: 0.5
+                    color: "#ffffff", scale: 0.5,
+                    image: image
                 )
             )
         )

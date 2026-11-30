@@ -5,6 +5,7 @@ import Foundation
 /// and launch metadata; it is display-only and never changes process routing.
 enum ChannelTabIdentityIndicator: String, Codable, Equatable, Sendable {
     case claude
+    case clawed
     case codex
     case gemini
     case ollama
@@ -13,6 +14,7 @@ enum ChannelTabIdentityIndicator: String, Codable, Equatable, Sendable {
     var icon: String {
         switch self {
         case .claude: return "◆"
+        case .clawed: return "◇"
         case .codex: return "◈"
         case .gemini: return "✦"
         case .ollama: return "●"
@@ -23,6 +25,7 @@ enum ChannelTabIdentityIndicator: String, Codable, Equatable, Sendable {
     var accessibilityLabel: String {
         switch self {
         case .claude: return "Claude"
+        case .clawed: return "Clawed"
         case .codex: return "Codex"
         case .gemini: return "Gemini"
         case .ollama: return "Ollama"
@@ -43,6 +46,9 @@ enum ChannelTabIdentityIndicator: String, Codable, Equatable, Sendable {
         }
 
         if searchable.contains("claude") { return .claude }
+        if searchable.contains("clawed") || searchable.contains("openclaw") || searchable.contains("open-claw") || searchable.contains("open_claw") {
+            return .clawed
+        }
         if searchable.contains("codex") { return .codex }
         if searchable.contains("gemini") { return .gemini }
         if searchable.contains("ollama") { return .ollama }

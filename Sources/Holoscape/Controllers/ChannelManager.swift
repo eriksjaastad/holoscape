@@ -826,23 +826,7 @@ class ChannelManager {
 
     /// Load API key from environment variable or fallback to agent-chat.env file.
     private func loadAPIKey(envVarName: String?) -> String {
-        // Try environment variable first
-        if let envName = envVarName, !envName.isEmpty,
-           let value = ProcessInfo.processInfo.environment[envName], !value.isEmpty {
-            return value
-        }
-
-        // Fallback to ~/.claude/agent-chat.env
-        let envPath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".claude/agent-chat.env")
-        if let content = try? String(contentsOf: envPath, encoding: .utf8) {
-            for line in content.components(separatedBy: "\n") {
-                if line.hasPrefix("AGENT_CHAT_API_KEY=") {
-                    return String(line.dropFirst("AGENT_CHAT_API_KEY=".count))
-                }
-            }
-        }
-        return ""
+        GroupChatEnvironmentConfig.loadAPIKey(envVarName: envVarName)
     }
 }
 

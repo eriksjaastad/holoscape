@@ -457,6 +457,330 @@ final class GroupChatV2Tests: XCTestCase {
         let agentBackground = agent.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? NSColor
         XCTAssertNotEqual(userBackground, agentBackground)
     }
+
+    @MainActor
+    func testTextChannelControllersApplyAppearanceConfig() {
+        let groupChat = GroupChatChannelController(id: UUID(), apiURL: "https://chat.example.com", apiKey: "key", label: "Chat", instanceNumber: nil)
+        let mcp = MCPChannelController(id: UUID(), endpoint: URL(string: "https://mcp.example.com")!, label: "MCP", instanceNumber: nil)
+        let bridge = BridgeChannelController(id: UUID(), channelManager: ChannelManager(configService: ConfigService()), instanceNumber: nil)
+
+        let config = AppearanceConfig(
+            backgroundColor: "#16202a",
+            transparency: 1.0,
+            fontFamily: "Menlo",
+            fontSize: 16,
+            ansiColors: ["foreground": "#d8e4f0"],
+            themeName: nil,
+            themeOverrides: nil,
+            skinName: nil,
+            customShaderPath: nil
+        )
+
+        groupChat.applyAppearance(config)
+        mcp.applyAppearance(config)
+        bridge.applyAppearance(config)
+
+        let expectedBg = NSColor(hex: "#16202a")
+        let expectedFg = NSColor(hex: "#d8e4f0")
+        XCTAssertEqual(groupChat.backgroundColorForTesting, expectedBg)
+        XCTAssertEqual(groupChat.textColorForTesting, expectedFg)
+        XCTAssertEqual(groupChat.fontForTesting?.pointSize, 16)
+        XCTAssertEqual(mcp.backgroundColorForTesting, expectedBg)
+        XCTAssertEqual(bridge.backgroundColorForTesting, expectedBg)
+
+        let rendered = GroupChatChannelController.attributedMessage(
+            sender: "agent",
+            body: "hello",
+            date: Date(),
+            font: groupChat.fontForTesting
+        )
+        let bodyAttrs = rendered.attributes(at: rendered.length - 2, effectiveRange: nil)
+        XCTAssertEqual((bodyAttrs[.font] as? NSFont)?.pointSize, 16)
+    }
+
+    @MainActor
+    func testPollingRetainsConfiguredBodyFontAcrossMessagesAndPreservesRoleStylesOnPresentationUpdate() async throws {
+        let pollReceived = expectation(description: "poll received")
+        let session = makeStubbedSession()
+        defer { session.invalidateAndCancel() }
+
+        let payload = """
+        {"messages":[
+            {"sender":"claude","body":"first","ts":"2026-09-30T23:00:00.000Z"},
+            {"sender":"erik","body":"second `code()`","ts":"2026-09-30T23:00:05.000Z"}
+        ]}
+        """
+        GroupChatURLProtocolStub.setHandler { request in
+            if request.url?.path == "/messages" {
+                pollReceived.fulfill()
+                return Self.httpResponse(for: request, statusCode: 200, body: payload)
+            }
+            return Self.httpResponse(for: request, statusCode: 404, body: "")
+        }
+
+        let controller = GroupChatChannelController(
+            id: UUID(),
+            apiURL: "https://chat.example.com",
+            apiKey: "key",
+            label: "Chat",
+            instanceNumber: nil,
+            session: session
+        )
+        defer { controller.deactivate() }
+
+        let config16 = AppearanceConfig(
+            backgroundColor: "#16202a",
+            transparency: 1.0,
+            fontFamily: "Menlo",
+            fontSize: 16,
+            ansiColors: ["foreground": "#d8e4f0"],
+            themeName: nil,
+            themeOverrides: nil,
+            skinName: nil,
+            customShaderPath: nil
+        )
+        controller.applyAppearance(config16)
+        controller.activate()
+        await fulfillment(of: [pollReceived], timeout: 1)
+        try await waitForLine(containing: "code()", in: controller)
+
+        let scrollView = try XCTUnwrap(controller.contentView as? NSScrollView)
+        let textView = try XCTUnwrap(scrollView.documentView as? NSTextView)
+        let storage = try XCTUnwrap(textView.textStorage)
+        let transcript = storage.string as NSString
+
+        let header2Loc = transcript.range(of: "▌ YOU").location
+        let body2Loc = transcript.range(of: "second ").location
+        let codeLoc = transcript.range(of: "code()").location
+        XCTAssertNotEqual(header2Loc, NSNotFound)
+        XCTAssertNotEqual(body2Loc, NSNotFound)
+        XCTAssertNotEqual(codeLoc, NSNotFound)
+
+        // Finding #1: 2nd message retains configured 16pt body font instead of reading char-0 header font.
+        XCTAssertEqual((storage.attribute(.font, at: header2Loc, effectiveRange: nil) as? NSFont)?.pointSize, 14)
+        XCTAssertEqual((storage.attribute(.font, at: body2Loc, effectiveRange: nil) as? NSFont)?.pointSize, 16)
+
+        let headerColorBefore = try XCTUnwrap(storage.attribute(.foregroundColor, at: header2Loc, effectiveRange: nil) as? NSColor)
+        let codeColorBefore = try XCTUnwrap(storage.attribute(.foregroundColor, at: codeLoc, effectiveRange: nil) as? NSColor)
+
+        // Finding #2: Updating presentation after rich messages exist updates base body font/color
+        // while keeping header vs body font distinction and sender/code colors intact.
+        let snap = ReactiveUniformSnapshot()
+        var surfaces = SkinContext.builtInDefaults(reactive: snap).allResolvedSurfacesForTesting
+        var windowSurface = SkinContext.defaultSurface(for: .windowBackground)
+        windowSurface.fill = .color(NSColor(hex: "#10203080")!)
+        windowSurface.text = .init(color: NSColor(hex: "#f0e0d0")!, shadow: nil)
+        surfaces[.windowBackground] = windowSurface
+        let skin = SkinContext(surfaces: surfaces, reactive: snap)
+
+        var config20 = config16
+        config20.fontSize = 20
+        controller.applyPresentation(skinContext: skin, appearance: config20)
+
+        XCTAssertEqual(controller.fontForTesting?.pointSize, 20)
+        XCTAssertEqual(controller.textColorForTesting, NSColor(hex: "#f0e0d0"))
+        XCTAssertEqual((storage.attribute(.font, at: header2Loc, effectiveRange: nil) as? NSFont)?.pointSize, 18)
+        XCTAssertEqual((storage.attribute(.font, at: body2Loc, effectiveRange: nil) as? NSFont)?.pointSize, 20)
+        XCTAssertEqual((storage.attribute(.font, at: codeLoc, effectiveRange: nil) as? NSFont)?.pointSize, 20)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: body2Loc, effectiveRange: nil) as? NSColor, NSColor(hex: "#f0e0d0"))
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: header2Loc, effectiveRange: nil) as? NSColor, headerColorBefore)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: codeLoc, effectiveRange: nil) as? NSColor, codeColorBefore)
+    }
+
+    @MainActor
+    func testPollingGroupsConsecutiveMessagesFromSameSenderWithinFiveMinutes() async throws {
+        let pollReceived = expectation(description: "poll request received")
+        let session = makeStubbedSession()
+        defer { session.invalidateAndCancel() }
+
+        let payload = """
+        {"messages":[
+            {"sender":"claude","body":"msg1","ts":"2026-09-30T23:00:00.000Z"},
+            {"sender":"claude","body":"msg2","ts":"2026-09-30T23:04:59.000Z"},
+            {"sender":"erik","body":"msg3","ts":"2026-09-30T23:05:10.000Z"},
+            {"sender":"claude","body":"msg4","ts":"2026-09-30T23:05:20.000Z"},
+            {"sender":"claude","body":"msg5","ts":"2026-09-30T23:10:21.000Z"}
+        ]}
+        """
+        GroupChatURLProtocolStub.setHandler { request in
+            if request.url?.path == "/messages" {
+                pollReceived.fulfill()
+                return Self.httpResponse(for: request, statusCode: 200, body: payload)
+            }
+            return Self.httpResponse(for: request, statusCode: 404, body: "")
+        }
+
+        let controller = GroupChatChannelController(
+            id: UUID(),
+            apiURL: "https://chat.example.com",
+            apiKey: "key",
+            label: "Chat",
+            instanceNumber: nil,
+            session: session
+        )
+        defer { controller.deactivate() }
+
+        controller.activate()
+        await fulfillment(of: [pollReceived], timeout: 1)
+        try await waitForLine(containing: "msg5", in: controller)
+
+        let transcript = controller.transcriptStringForTesting
+        XCTAssertEqual(transcript.components(separatedBy: "▌ CLAUDE").count - 1, 3)
+        XCTAssertEqual(transcript.components(separatedBy: "▌ YOU").count - 1, 1)
+        for body in ["msg1", "msg2", "msg3", "msg4", "msg5"] {
+            XCTAssertTrue(transcript.contains(body))
+        }
+
+        let base = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(GroupChatChannelController.shouldGroupMessage(
+            sender: "claude",
+            date: base.addingTimeInterval(300),
+            previousSenderKey: GroupChatChannelController.normalizedSenderKey("Claude"),
+            previousDate: base
+        ))
+        XCTAssertFalse(GroupChatChannelController.shouldGroupMessage(
+            sender: "claude",
+            date: base.addingTimeInterval(301),
+            previousSenderKey: "claude",
+            previousDate: base
+        ))
+        XCTAssertFalse(GroupChatChannelController.shouldGroupMessage(
+            sender: "claude",
+            date: base.addingTimeInterval(-1),
+            previousSenderKey: "claude",
+            previousDate: base
+        ))
+
+        let continuation = GroupChatChannelController.attributedMessage(
+            sender: "claude",
+            body: "follow-up",
+            date: base,
+            includeHeader: false
+        )
+        XCTAssertFalse(continuation.string.contains("▌ CLAUDE"))
+        XCTAssertTrue(continuation.string.contains("follow-up"))
+        XCTAssertTrue(continuation.string.contains(":"))
+    }
+
+    @MainActor
+    func testAttributedMessageFormatsInlineCodeAndFencedCodeBlocks() throws {
+        let proportionalFont = NSFont.systemFont(ofSize: 14)
+        let body = """
+        Run `swift test` now:
+        ```swift
+        let cmd = `ok`
+        ```
+        Done.
+        """
+        let attributed = GroupChatChannelController.attributedMessage(
+            sender: "claude",
+            body: body,
+            date: Date(timeIntervalSince1970: 1_700_000_000),
+            font: proportionalFont,
+            includeHeader: true
+        )
+        let text = attributed.string as NSString
+        XCTAssertFalse(attributed.string.contains("`swift test`"))
+        XCTAssertFalse(attributed.string.contains("```"))
+        XCTAssertTrue(attributed.string.contains("let cmd = `ok`"))
+
+        let plainRange = text.range(of: "Run ")
+        let inlineRange = text.range(of: "swift test")
+        let langRange = text.range(of: "swift\n")
+        let blockRange = text.range(of: "let cmd = `ok`")
+        XCTAssertNotEqual(plainRange.location, NSNotFound)
+        XCTAssertNotEqual(inlineRange.location, NSNotFound)
+        XCTAssertNotEqual(langRange.location, NSNotFound)
+        XCTAssertNotEqual(blockRange.location, NSNotFound)
+
+        let plainFont = try XCTUnwrap(attributed.attribute(.font, at: plainRange.location, effectiveRange: nil) as? NSFont)
+        let inlineFont = try XCTUnwrap(attributed.attribute(.font, at: inlineRange.location, effectiveRange: nil) as? NSFont)
+        let blockFont = try XCTUnwrap(attributed.attribute(.font, at: blockRange.location, effectiveRange: nil) as? NSFont)
+        XCTAssertFalse(plainFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        XCTAssertTrue(inlineFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        XCTAssertTrue(blockFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+
+        let plainBg = attributed.attribute(.backgroundColor, at: plainRange.location, effectiveRange: nil) as? NSColor
+        let inlineBg = attributed.attribute(.backgroundColor, at: inlineRange.location, effectiveRange: nil) as? NSColor
+        let blockBg = attributed.attribute(.backgroundColor, at: blockRange.location, effectiveRange: nil) as? NSColor
+        XCTAssertNotNil(inlineBg)
+        XCTAssertNotNil(blockBg)
+        XCTAssertNotEqual(inlineBg, plainBg)
+        XCTAssertNotEqual(blockBg, plainBg)
+
+        let unclosed = GroupChatChannelController.attributedMessage(
+            sender: "claude",
+            body: "Empty `` and ```unclosed",
+            date: Date(timeIntervalSince1970: 1_700_000_060),
+            font: proportionalFont,
+            includeHeader: false
+        )
+        XCTAssertTrue(unclosed.string.contains("Empty `` and ```unclosed"))
+        let unclosedRange = (unclosed.string as NSString).range(of: "unclosed")
+        let unclosedFont = try XCTUnwrap(unclosed.attribute(.font, at: unclosedRange.location, effectiveRange: nil) as? NSFont)
+        XCTAssertFalse(unclosedFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+    }
+
+    @MainActor
+    func testSolarizedLightKeepsReadableContrastOnDarkChatTurnsForExistingAndNewMessages() async throws {
+        let session = makeStubbedSession()
+        defer { session.invalidateAndCancel() }
+
+        let firstPayload = """
+        {"messages":[{"sender":"claude","body":"Existing turn body","ts":"2026-09-30T23:00:00.000Z"}]}
+        """
+        let secondPayload = """
+        {"messages":[
+            {"sender":"claude","body":"Existing turn body","ts":"2026-09-30T23:00:00.000Z"},
+            {"sender":"claude","body":"New turn body","ts":"2026-09-30T23:01:00.000Z"}
+        ]}
+        """
+        let firstPoll = expectation(description: "first poll")
+        GroupChatURLProtocolStub.setHandler { request in
+            firstPoll.fulfill()
+            return Self.httpResponse(for: request, statusCode: 200, body: firstPayload)
+        }
+
+        let controller = GroupChatChannelController(
+            id: UUID(),
+            apiURL: "https://chat.example.com",
+            apiKey: "key",
+            label: "Chat",
+            instanceNumber: nil,
+            session: session
+        )
+        defer { controller.deactivate() }
+        controller.activate()
+        await fulfillment(of: [firstPoll], timeout: 1)
+        try await waitForLine(containing: "Existing turn body", in: controller)
+
+        let solarizedLightTheme = try XCTUnwrap(ColorTheme.named("Solarized Light"))
+        let solarizedLight = solarizedLightTheme.apply(to: AppearanceConfig.default, overrides: nil)
+        controller.applyAppearance(solarizedLight)
+
+        let secondPoll = expectation(description: "second poll")
+        GroupChatURLProtocolStub.setHandler { request in
+            secondPoll.fulfill()
+            return Self.httpResponse(for: request, statusCode: 200, body: secondPayload)
+        }
+        controller.activate()
+        await fulfillment(of: [secondPoll], timeout: 1)
+        try await waitForLine(containing: "New turn body", in: controller)
+
+        let scrollView = try XCTUnwrap(controller.contentView as? NSScrollView)
+        let textView = try XCTUnwrap(scrollView.documentView as? NSTextView)
+        let storage = try XCTUnwrap(textView.textStorage)
+        let fullString = storage.string as NSString
+
+        for snippet in ["Existing turn body", "New turn body"] {
+            let range = fullString.range(of: snippet)
+            XCTAssertNotEqual(range.location, NSNotFound)
+            let fg = try XCTUnwrap(storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor)
+            let bg = try XCTUnwrap(storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) as? NSColor)
+            let resolved = TextChannelSkinApplier.readableBodyForeground(preferred: fg, against: bg, fallback: .clear)
+            XCTAssertEqual(resolved, fg, "\(snippet) must keep >= 4.5:1 WCAG contrast on dark turn fill")
+        }
+    }
 }
 
 private final class LockedCounter: @unchecked Sendable {

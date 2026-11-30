@@ -495,6 +495,49 @@ final class ProcessToolTests: XCTestCase {
         XCTAssertTrue(signal.finish().signalingFailure()?.contains("write failed") == true)
     }
 
+    private func launchControllerForDisconnect(
+        command: String,
+        statusURL: URL,
+        extraEnvironment: [String: String] = [:]
+    ) throws -> (controller: Process, lifetimePipe: Pipe) {
+        let controller = Process()
+        let lifetimePipe = Pipe()
+        for handle in [lifetimePipe.fileHandleForReading, lifetimePipe.fileHandleForWriting] {
+            let flags = fcntl(handle.fileDescriptor, F_GETFD)
+            if flags != -1 {
+                _ = fcntl(handle.fileDescriptor, F_SETFD, flags | FD_CLOEXEC)
+            }
+        }
+        controller.executableURL = launcherExecutableURL
+        controller.arguments = ["--holoscape-process-controller", command, "2", statusURL.path]
+        if !extraEnvironment.isEmpty {
+            controller.environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, new in new }
+        }
+        controller.standardInput = lifetimePipe
+        controller.standardOutput = FileHandle.nullDevice
+        controller.standardError = FileHandle.nullDevice
+        do {
+            try controller.run()
+        } catch {
+            try? lifetimePipe.fileHandleForReading.close()
+            try? lifetimePipe.fileHandleForWriting.close()
+            throw error
+        }
+        try lifetimePipe.fileHandleForReading.close()
+        return (controller, lifetimePipe)
+    }
+
+    private func waitForExit(of process: Process, timeoutSeconds: TimeInterval = 5) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while process.isRunning {
+            if Date() >= deadline {
+                XCTFail("Timed out waiting for Process \(process.processIdentifier) to exit")
+                throw NSError(domain: "ProcessToolTests", code: 2)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     func testCallerDisappearanceCleansProcessTreeWithoutLeavingStatus() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("holoscape-process-tool-caller-loss-\(UUID().uuidString)")
@@ -512,15 +555,13 @@ final class ProcessToolTests: XCTestCase {
         while true; do zselect -t 100; done
         """
 
-        let controller = Process()
-        let lifetimePipe = Pipe()
-        controller.executableURL = launcherExecutableURL
-        controller.arguments = ["--holoscape-process-controller", command, "2", statusURL.path]
-        controller.standardInput = lifetimePipe
-        controller.standardOutput = Pipe()
-        controller.standardError = Pipe()
-        try controller.run()
-        try lifetimePipe.fileHandleForReading.close()
+        let (controller, lifetimePipe) = try launchControllerForDisconnect(command: command, statusURL: statusURL)
+        defer {
+            try? lifetimePipe.fileHandleForWriting.close()
+            if controller.isRunning {
+                controller.terminate()
+            }
+        }
         try await waitForFiles([parentPIDURL, childPIDURL])
         let parentPID = try pid(from: parentPIDURL)
         let childPID = try pid(from: childPIDURL)
@@ -531,7 +572,7 @@ final class ProcessToolTests: XCTestCase {
 
         let startedAt = DispatchTime.now()
         try lifetimePipe.fileHandleForWriting.close()
-        controller.waitUntilExit()
+        try await waitForExit(of: controller)
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000_000
 
         XCTAssertLessThan(elapsed, 1.8, "Caller loss must not wait for the configured timeout")
@@ -547,19 +588,17 @@ final class ProcessToolTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let statusURL = directory.appendingPathComponent("controller.status")
-        let controller = Process()
-        let lifetimePipe = Pipe()
-        controller.executableURL = launcherExecutableURL
-        controller.arguments = ["--holoscape-process-controller", "exit 0", "2", statusURL.path]
-        controller.standardInput = lifetimePipe
-        controller.standardOutput = Pipe()
-        controller.standardError = Pipe()
-        try controller.run()
-        try lifetimePipe.fileHandleForReading.close()
+        let (controller, lifetimePipe) = try launchControllerForDisconnect(command: "exit 0", statusURL: statusURL)
+        defer {
+            try? lifetimePipe.fileHandleForWriting.close()
+            if controller.isRunning {
+                controller.terminate()
+            }
+        }
         try await waitForFiles([statusURL])
 
         try lifetimePipe.fileHandleForWriting.close()
-        controller.waitUntilExit()
+        try await waitForExit(of: controller)
 
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: statusURL.path),
@@ -575,27 +614,21 @@ final class ProcessToolTests: XCTestCase {
 
         let shellPIDURL = directory.appendingPathComponent("shell.pid")
         let statusURL = directory.appendingPathComponent("controller.status")
-        let controller = Process()
-        let lifetimePipe = Pipe()
-        controller.executableURL = launcherExecutableURL
-        controller.arguments = [
-            "--holoscape-process-controller",
-            "echo $$ > \(shellPIDURL.path); while true; do sleep 1; done",
-            "2",
-            statusURL.path,
-        ]
-        var environment = ProcessInfo.processInfo.environment
-        environment["HOLOSCAPE_PROCESS_TOOL_TEST_WAIT_FAILURE"] = "1"
-        controller.environment = environment
-        controller.standardInput = lifetimePipe
-        controller.standardOutput = Pipe()
-        controller.standardError = Pipe()
-        try controller.run()
-        try lifetimePipe.fileHandleForReading.close()
+        let (controller, lifetimePipe) = try launchControllerForDisconnect(
+            command: "echo $$ > \(shellPIDURL.path); while true; do sleep 1; done",
+            statusURL: statusURL,
+            extraEnvironment: ["HOLOSCAPE_PROCESS_TOOL_TEST_WAIT_FAILURE": "1"]
+        )
+        defer {
+            try? lifetimePipe.fileHandleForWriting.close()
+            if controller.isRunning {
+                controller.terminate()
+            }
+        }
         try await waitForFiles([shellPIDURL])
 
         try lifetimePipe.fileHandleForWriting.close()
-        controller.waitUntilExit()
+        try await waitForExit(of: controller)
 
         XCTAssertEqual(controller.terminationStatus, 125)
         XCTAssertFalse(FileManager.default.fileExists(atPath: statusURL.path))
@@ -1021,7 +1054,7 @@ final class ProcessToolTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let detachedPIDURL = directory.appendingPathComponent("detached.pid")
-        let python = "import os,time; os.setsid(); f=open('\(detachedPIDURL.path)','w'); f.write(str(os.getpid())); f.close(); [os.close(fd) for fd in (0,1,2)]; time.sleep(30)"
+        let python = "import os,time; os.setsid(); f=open('\(detachedPIDURL.path)','w'); f.write(str(os.getpid())); f.close(); os.closerange(0, 1024); time.sleep(30)"
         let command = """
         /usr/bin/python3 -c \(shellQuote(python)) &
         while [[ ! -f \(detachedPIDURL.path) ]]; do sleep 0.01; done

@@ -29,10 +29,6 @@ final class ChromeHostView: NSView {
     /// non-zero-alpha pixels clips animations to the chrome silhouette.
     private let animatedLayersContainer: CALayer
 
-    /// Active mask on `animatedLayersContainer` when the mask is a shape
-    /// layer. The bitmap-alpha mask path leaves this nil by design.
-    private var containerMask: CAShapeLayer?
-
     /// Live renderers. Retained here so the host can drive lifecycle
     /// (pause / resume / uninstall) on density + Reduce Motion transitions.
     private(set) var renderers: [AnimatedLayerRenderer] = []
@@ -126,13 +122,7 @@ final class ChromeHostView: NSView {
         // Sort by z so sublayer insertion order yields correct
         // compositing order (Req 10.4 — earlier in the array wins
         // when z is tied, per tasks.md §25.1).
-        let sorted = descriptors.sorted { lhs, rhs in
-            if lhs.z != rhs.z { return lhs.z < rhs.z }
-            return descriptors.firstIndex { $0.id == lhs.id }!
-                < descriptors.firstIndex { $0.id == rhs.id }!
-        }
-
-        for descriptor in sorted {
+        for descriptor in Self.sortedByZPreservingOrder(descriptors) {
             guard let renderer = makeRenderer(for: descriptor) else { continue }
             renderer.install(in: animatedLayersContainer)
             // Req 15.10 — animated chrome is decorative; VoiceOver
@@ -158,11 +148,13 @@ final class ChromeHostView: NSView {
         switch descriptor.kind {
         case .particle:
             guard let params = descriptor.params.particle else { return nil }
+            let image = params.image.flatMap { animationImages[$0] }
             return ParticleLayerRenderer(
                 id: descriptor.id,
                 z: descriptor.z,
                 rect: descriptor.rect,
-                params: params
+                params: params,
+                image: image
             )
         case .ledArray:
             guard let params = descriptor.params.ledArray else { return nil }
@@ -226,7 +218,6 @@ final class ChromeHostView: NSView {
         mask.contents = image
         mask.contentsGravity = .resize
         animatedLayersContainer.mask = mask
-        containerMask = mask as? CAShapeLayer  // kept for uniform API; nil OK
     }
 
     /// Diff animated layers by `id` and swap params in place for
@@ -239,7 +230,7 @@ final class ChromeHostView: NSView {
         var nextRenderers: [AnimatedLayerRenderer] = []
         var retainedIDs = Set<String>()
 
-        for descriptor in sortedAnimationDescriptors(next) {
+        for descriptor in Self.sortedByZPreservingOrder(next) {
             if let existing = existingByID[descriptor.id],
                renderer(existing, canUpdateInPlaceFor: descriptor) {
                 existing.updateParams(descriptor.params)
@@ -269,12 +260,16 @@ final class ChromeHostView: NSView {
         animatedLayersContainer.setValue(true, forKey: "accessibilityElementsHidden")
     }
 
-    private func sortedAnimationDescriptors(_ descriptors: [ChromeAnimationLayer]) -> [ChromeAnimationLayer] {
-        descriptors.sorted { lhs, rhs in
-            if lhs.z != rhs.z { return lhs.z < rhs.z }
-            return descriptors.firstIndex { $0.id == lhs.id }!
-                < descriptors.firstIndex { $0.id == rhs.id }!
-        }
+    private static func sortedByZPreservingOrder(_ descriptors: [ChromeAnimationLayer]) -> [ChromeAnimationLayer] {
+        descriptors
+            .enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.z != rhs.element.z {
+                    return lhs.element.z < rhs.element.z
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     private func renderer(
@@ -284,13 +279,17 @@ final class ChromeHostView: NSView {
         guard renderer.z == descriptor.z else { return false }
         switch descriptor.kind {
         case .particle:
-            return renderer is ParticleLayerRenderer && descriptor.params.particle != nil
+            guard let particle = renderer as? ParticleLayerRenderer,
+                  let nextParams = descriptor.params.particle else { return false }
+            return particle.imagePath == nextParams.image
         case .ledArray:
             return renderer is LEDArrayLayerRenderer && descriptor.params.ledArray != nil
         case .spriteAnim:
             return renderer is SpriteAnimLayerRenderer && descriptor.params.spriteAnim != nil
         case .shader:
-            return renderer is ShaderPresetLayerRenderer && descriptor.params.shader != nil
+            guard let shader = renderer as? ShaderPresetLayerRenderer,
+                  let nextParams = descriptor.params.shader else { return false }
+            return shader.preset == nextParams.preset
         }
     }
 

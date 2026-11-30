@@ -673,10 +673,21 @@ final class BrokerSessionRegistryTests: XCTestCase {
         let processCount = 4
         let recordsPerProcess = 30
         var children: [(process: Process, exited: DispatchSemaphore, output: Pipe)] = []
+        defer {
+            for child in children {
+                try? child.output.fileHandleForReading.close()
+            }
+        }
 
         for childIndex in 0..<processCount {
             let child = Process()
             let output = Pipe()
+            for handle in [output.fileHandleForReading, output.fileHandleForWriting] {
+                let flags = fcntl(handle.fileDescriptor, F_GETFD)
+                if flags != -1 {
+                    _ = fcntl(handle.fileDescriptor, F_SETFD, flags | FD_CLOEXEC)
+                }
+            }
             let exited = DispatchSemaphore(value: 0)
             child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
             child.arguments = [
@@ -760,10 +771,21 @@ final class BrokerSessionRegistryTests: XCTestCase {
         let registry = BrokerSessionRegistry(fileURL: registryURL)
         try registry.save([makeRecord(id: "session-race", lifecycle: .running, updatedAt: 1)])
         var children: [(process: Process, exited: DispatchSemaphore, output: Pipe, resultURL: URL)] = []
+        defer {
+            for child in children {
+                try? child.output.fileHandleForReading.close()
+            }
+        }
 
         for lifecycle in ["detached", "terminating"] {
             let child = Process()
             let output = Pipe()
+            for handle in [output.fileHandleForReading, output.fileHandleForWriting] {
+                let flags = fcntl(handle.fileDescriptor, F_GETFD)
+                if flags != -1 {
+                    _ = fcntl(handle.fileDescriptor, F_SETFD, flags | FD_CLOEXEC)
+                }
+            }
             let exited = DispatchSemaphore(value: 0)
             let resultURL = tempDirectory.appendingPathComponent("replace-\(lifecycle)-result")
             child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])

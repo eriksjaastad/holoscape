@@ -75,6 +75,13 @@ final class NativePTYBrokerSessionRuntimeTests: XCTestCase {
         let child = Process()
         let childExited = DispatchSemaphore(value: 0)
         let childOutput = Pipe()
+        for handle in [childOutput.fileHandleForReading, childOutput.fileHandleForWriting] {
+            let flags = fcntl(handle.fileDescriptor, F_GETFD)
+            if flags != -1 {
+                _ = fcntl(handle.fileDescriptor, F_SETFD, flags | FD_CLOEXEC)
+            }
+        }
+        defer { try? childOutput.fileHandleForReading.close() }
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         child.arguments = [
             "-XCTest",

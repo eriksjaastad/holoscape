@@ -52,7 +52,6 @@ final class SkinLibraryService {
 
         let staging = engine.skinsDirectory
             .appendingPathComponent(".\(name).staging-\(UUID().uuidString)", isDirectory: true)
-        let destination = engine.skinsDirectory.appendingPathComponent(name, isDirectory: true)
         var stagingExists = false
 
         do {
@@ -64,19 +63,7 @@ final class SkinLibraryService {
             case .starter:
                 try writeStarterManifest(to: staging, name: name)
             case .existing(let sourceName):
-                guard isSafePathComponent(sourceName), sourceName != "Default" else {
-                    throw SkinLibraryError.invalidSource(sourceName)
-                }
-                guard let sourceDirectory = engine.resolvedSkinDirectoryForManagement(named: sourceName) else {
-                    throw SkinLibraryError.sourceMissing(sourceName)
-                }
-                guard isApprovedSourceDirectory(sourceDirectory) else {
-                    throw SkinLibraryError.unsafePath(sourceName)
-                }
-                try rejectSymlinks(in: sourceDirectory, sourceName: sourceName)
-                guard engine.loadSkinDefinition(from: sourceDirectory) != nil else {
-                    throw SkinLibraryError.invalidSource(sourceName)
-                }
+                let (sourceDirectory, _) = try resolveApprovedSourceDirectory(named: sourceName)
                 try copyDirectoryContents(from: sourceDirectory, to: staging)
                 try rewriteManifestName(in: staging, to: name)
             }
@@ -88,18 +75,7 @@ final class SkinLibraryService {
                 throw SkinLibraryError.validationFailure("skin.json has an unexpected name")
             }
 
-            let validated: LoadedSkin
-            do {
-                validated = try engine.loadComposite(from: staging, name: name)
-            } catch {
-                throw SkinLibraryError.validationFailure(error.localizedDescription)
-            }
-            engine.unregisterFonts(validated.fonts)
-            try synchronizeManifest(in: staging)
-
-            // Re-check immediately before the non-overwriting atomic move.
-            try ensureDestinationIsFree(name)
-            try fileManager.moveItem(at: staging, to: destination)
+            let destination = try validateAndInstall(from: staging, definition: definition, name: name)
             stagingExists = false
             return destination
         } catch let error as SkinLibraryError {
@@ -107,6 +83,159 @@ final class SkinLibraryService {
             throw error
         } catch {
             if stagingExists { try cleanupStaging(staging, after: error.localizedDescription) }
+            throw SkinLibraryError.destinationFailure(error.localizedDescription)
+        }
+    }
+
+    /// Import an external skin from a directory, `.wamp` bundle, or `.zip` archive,
+    /// validating its manifest, sandbox rules, and composite assets before installing
+    /// atomically into `engine.skinsDirectory`. Returns the installed skin identifier.
+    @discardableResult
+    func importSkin(from sourceURL: URL, nameOverride: String? = nil) throws -> String {
+        guard let sourceType = try fileTypeIfPresent(at: sourceURL) else {
+            throw SkinLibraryError.sourceMissing(sourceURL.lastPathComponent)
+        }
+        let sourceName = sourceURL.lastPathComponent
+        let isDirectory: Bool
+        switch sourceType {
+        case .typeSymbolicLink:
+            throw SkinLibraryError.unsafePath(sourceName)
+        case .typeDirectory:
+            isDirectory = true
+            try rejectSymlinks(in: sourceURL, sourceName: sourceName)
+        case .typeRegular:
+            let ext = sourceURL.pathExtension.lowercased()
+            guard ext == "wamp" || ext == "zip" else {
+                throw SkinLibraryError.invalidSource(sourceName)
+            }
+            isDirectory = false
+        default:
+            throw SkinLibraryError.invalidSource(sourceName)
+        }
+
+        let staging = engine.skinsDirectory
+            .appendingPathComponent(".import.staging-\(UUID().uuidString)", isDirectory: true)
+        var stagingExists = false
+
+        do {
+            try fileManager.createDirectory(at: engine.skinsDirectory, withIntermediateDirectories: true)
+            try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
+            stagingExists = true
+
+            if isDirectory {
+                try copyDirectoryContents(from: sourceURL, to: staging)
+            } else {
+                do {
+                    try engine.wampLoader.extractValidatedArchive(at: sourceURL, into: staging)
+                } catch let loadError as WampBundleLoader.LoadError {
+                    if case .zipEntryEscapesSandbox(let path) = loadError {
+                        throw SkinLibraryError.unsafePath(path)
+                    }
+                    throw SkinLibraryError.invalidSource(sourceName)
+                }
+            }
+
+            let contentDir = try normalizedImportRoot(in: staging, sourceName: sourceName)
+            try rejectSymlinks(in: contentDir, sourceName: sourceName)
+
+            guard let initialDefinition = engine.loadSkinDefinition(from: contentDir) else {
+                throw SkinLibraryError.invalidSource(sourceName)
+            }
+
+            let resolvedName: String
+            if let nameOverride {
+                resolvedName = nameOverride
+            } else if let manifestName = initialDefinition.name, isValidName(manifestName) {
+                resolvedName = manifestName
+            } else {
+                resolvedName = sourceURL.deletingPathExtension().lastPathComponent
+            }
+
+            try validateName(resolvedName)
+            try ensureDestinationIsFree(resolvedName)
+
+            if initialDefinition.name != resolvedName {
+                try rewriteManifestName(in: contentDir, to: resolvedName)
+            }
+            guard let finalDefinition = engine.loadSkinDefinition(from: contentDir) else {
+                throw SkinLibraryError.validationFailure("skin.json could not be decoded")
+            }
+
+            _ = try validateAndInstall(from: contentDir, definition: finalDefinition, name: resolvedName)
+            if contentDir != staging {
+                stagingExists = false
+                do {
+                    try fileManager.removeItem(at: staging)
+                } catch {
+                    NSLog("SkinLibraryService: could not remove import staging wrapper '\(staging.lastPathComponent)': \(error.localizedDescription)")
+                }
+            } else {
+                stagingExists = false
+            }
+            return resolvedName
+        } catch let error as SkinLibraryError {
+            if stagingExists { try cleanupStaging(staging, after: error.localizedDescription) }
+            throw error
+        } catch {
+            if stagingExists { try cleanupStaging(staging, after: error.localizedDescription) }
+            throw SkinLibraryError.destinationFailure(error.localizedDescription)
+        }
+    }
+
+    /// Package and export a validated user or bundled skin as a portable `.wamp` archive
+    /// at `destinationURL`, writing to a sibling staging file before atomically installing/replacing.
+    @discardableResult
+    func exportWamp(name: String, to destinationURL: URL) throws -> URL {
+        if let destinationType = try fileTypeIfPresent(at: destinationURL) {
+            if destinationType == .typeSymbolicLink {
+                throw SkinLibraryError.unsafePath(destinationURL.lastPathComponent)
+            }
+            if destinationType != .typeRegular {
+                throw SkinLibraryError.destinationFailure("'\(destinationURL.lastPathComponent)' is not a regular file.")
+            }
+        }
+
+        let (sourceDirectory, definition) = try resolveApprovedSourceDirectory(named: name)
+        try validateComposite(from: sourceDirectory, definition: definition, name: name)
+
+        let parentDirectory = destinationURL.deletingLastPathComponent()
+        let stagingURL = parentDirectory
+            .appendingPathComponent(".\(destinationURL.lastPathComponent).staging-\(UUID().uuidString).wamp")
+        var stagingExists = false
+
+        do {
+            try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
+            try engine.wampLoader.archiveDirectory(at: sourceDirectory, to: stagingURL)
+            stagingExists = fileManager.fileExists(atPath: stagingURL.path)
+
+            if try fileTypeIfPresent(at: destinationURL) == .typeRegular {
+                _ = try fileManager.replaceItemAt(destinationURL, withItemAt: stagingURL)
+            } else {
+                try fileManager.moveItem(at: stagingURL, to: destinationURL)
+            }
+            stagingExists = false
+            return destinationURL
+        } catch let error as SkinLibraryError {
+            if stagingExists, fileManager.fileExists(atPath: stagingURL.path) {
+                try cleanupStaging(stagingURL, after: error.localizedDescription)
+            }
+            throw error
+        } catch let loadError as WampBundleLoader.LoadError {
+            if fileManager.fileExists(atPath: stagingURL.path) {
+                try cleanupStaging(stagingURL, after: loadError.localizedDescription)
+            }
+            switch loadError {
+            case .zipEntryEscapesSandbox(let path):
+                throw SkinLibraryError.unsafePath(path)
+            case .ioFailure(let detail):
+                throw SkinLibraryError.destinationFailure(detail)
+            default:
+                throw SkinLibraryError.validationFailure(loadError.localizedDescription)
+            }
+        } catch {
+            if stagingExists, fileManager.fileExists(atPath: stagingURL.path) {
+                try cleanupStaging(stagingURL, after: error.localizedDescription)
+            }
             throw SkinLibraryError.destinationFailure(error.localizedDescription)
         }
     }
@@ -155,13 +284,108 @@ final class SkinLibraryService {
         }
     }
 
+    private func isValidName(_ name: String) -> Bool {
+        !name.isEmpty
+            && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
+            && !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            && isSafePathComponent(name)
+            && name.caseInsensitiveCompare("Default") != .orderedSame
+    }
+
     private func validateName(_ name: String) throws {
-        guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              isSafePathComponent(name), name.caseInsensitiveCompare("Default") != .orderedSame else {
+        guard isValidName(name) else {
             throw SkinLibraryError.invalidName(name)
         }
     }
+
+    private func resolveApprovedSourceDirectory(named sourceName: String) throws -> (URL, SkinDefinition) {
+        guard isSafePathComponent(sourceName),
+              sourceName.caseInsensitiveCompare("Default") != .orderedSame else {
+            throw SkinLibraryError.invalidSource(sourceName)
+        }
+        guard let sourceDirectory = engine.resolvedSkinDirectoryForManagement(named: sourceName) else {
+            throw SkinLibraryError.sourceMissing(sourceName)
+        }
+        if try fileType(at: sourceDirectory) == .typeSymbolicLink {
+            throw SkinLibraryError.unsafePath(sourceName)
+        }
+        guard isApprovedSourceDirectory(sourceDirectory) else {
+            throw SkinLibraryError.unsafePath(sourceName)
+        }
+        try rejectSymlinks(in: sourceDirectory, sourceName: sourceName)
+        guard let definition = engine.loadSkinDefinition(from: sourceDirectory) else {
+            throw SkinLibraryError.invalidSource(sourceName)
+        }
+        return (sourceDirectory, definition)
+    }
+
+    private func validateComposite(from contentDir: URL, definition: SkinDefinition, name: String) throws {
+        let validated: LoadedSkin
+        do {
+            validated = try engine.loadComposite(from: contentDir, name: name)
+        } catch {
+            throw SkinLibraryError.validationFailure(error.localizedDescription)
+        }
+        engine.unregisterFonts(validated.fonts)
+
+        if definition.chrome != nil, validated.chrome == nil {
+            throw SkinLibraryError.validationFailure(validated.validationBannerReason ?? "chrome validation failed")
+        }
+        if definition.layout?.islands != nil, validated.layout?.islands == nil {
+            throw SkinLibraryError.validationFailure(validated.validationBannerReason ?? "layout.islands validation failed")
+        }
+        if definition.chrome == nil,
+           definition.windowShape != nil,
+           ShapedWindowController.isFeatureFlagEnabled(),
+           validated.windowShape == nil {
+            throw SkinLibraryError.validationFailure(validated.validationBannerReason ?? "windowShape validation failed")
+        }
+    }
+
+    private func validateAndInstall(from contentDir: URL, definition: SkinDefinition, name: String) throws -> URL {
+        try validateComposite(from: contentDir, definition: definition, name: name)
+        try synchronizeManifest(in: contentDir)
+        try ensureDestinationIsFree(name)
+        let destination = engine.skinsDirectory.appendingPathComponent(name, isDirectory: true)
+        try fileManager.moveItem(at: contentDir, to: destination)
+        return destination
+    }
+
+    private func normalizedImportRoot(in staging: URL, sourceName: String) throws -> URL {
+        let directManifest = staging.appendingPathComponent("skin.json")
+        if try fileTypeIfPresent(at: directManifest) == .typeRegular {
+            removeFinderMetadata(in: staging)
+            return staging
+        }
+
+        let entries: [URL]
+        do {
+            entries = try fileManager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+        } catch {
+            throw SkinLibraryError.invalidSource(sourceName)
+        }
+        let meaningful = entries.filter { !Self.ignoredFinderEntries.contains($0.lastPathComponent) }
+        guard meaningful.count == 1, let candidate = meaningful.first else {
+            throw SkinLibraryError.invalidSource(sourceName)
+        }
+        guard try fileTypeIfPresent(at: candidate) == .typeDirectory,
+              try fileTypeIfPresent(at: candidate.appendingPathComponent("skin.json")) == .typeRegular else {
+            throw SkinLibraryError.invalidSource(sourceName)
+        }
+        removeFinderMetadata(in: candidate)
+        return candidate
+    }
+
+    private func removeFinderMetadata(in directory: URL) {
+        for name in Self.ignoredFinderEntries {
+            let metadataURL = directory.appendingPathComponent(name)
+            if fileManager.fileExists(atPath: metadataURL.path) {
+                try? fileManager.removeItem(at: metadataURL)
+            }
+        }
+    }
+
+    private static let ignoredFinderEntries: Set<String> = [".DS_Store", "__MACOSX"]
 
     private func isSafePathComponent(_ name: String) -> Bool {
         guard !name.isEmpty, name != ".", name != "..",

@@ -6,16 +6,18 @@ struct ColorTheme: Equatable, Sendable {
     let foreground: String
     let ansiColors: [String]  // 16 hex strings: 8 standard + 8 bright
 
+    /// Canonical 16 ANSI palette key names in standard (0–7) then bright (8–15) order.
+    static let ansiColorKeys: [String] = [
+        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+        "brightBlack", "brightRed", "brightGreen", "brightYellow",
+        "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+    ]
+
     func apply(to config: AppearanceConfig, overrides: [String: String]?) -> AppearanceConfig {
         var result = config
         result.backgroundColor = overrides?["backgroundColor"] ?? background
         var colors: [String: String] = [:]
-        let names = [
-            "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
-            "brightBlack", "brightRed", "brightGreen", "brightYellow",
-            "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
-        ]
-        for (i, name) in names.enumerated() where i < ansiColors.count {
+        for (i, name) in Self.ansiColorKeys.enumerated() where i < ansiColors.count {
             colors[name] = overrides?[name] ?? ansiColors[i]
         }
         colors["foreground"] = overrides?["foreground"] ?? foreground

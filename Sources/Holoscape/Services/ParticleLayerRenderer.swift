@@ -8,7 +8,8 @@ import QuartzCore
 /// per-frame `tick` is a no-op unless phase-specific behavior
 /// (bursts, patterns) lands in a later PR.
 ///
-/// When `params.image == nil` the renderer synthesizes a soft-dot
+/// When `params.image` resolves to a skin asset, that custom sprite
+/// fills `cell.contents`; otherwise the renderer synthesizes a soft-dot
 /// image (procedurally-generated, Req 6.3) so skins can declare a
 /// particle layer without shipping sprite art.
 ///
@@ -29,17 +30,28 @@ final class ParticleLayerRenderer: AnimatedLayerRenderer {
     private var emitterCell: CAEmitterCell
     private let rect: SkinRect
     private var params: ParticleParams
+    private let customImage: NSImage?
     private var isPaused: Bool = false
 
-    init(id: String, z: Int, rect: SkinRect, params: ParticleParams) {
+    /// Manifest-relative image path used for hot-reload identity checks.
+    var imagePath: String? { params.image }
+
+    init(
+        id: String,
+        z: Int,
+        rect: SkinRect,
+        params: ParticleParams,
+        image: NSImage? = nil
+    ) {
         self.id = id
         self.z = z
         self.rect = rect
         self.params = params
+        self.customImage = image
 
         let emitter = CAEmitterLayer()
         let cell = CAEmitterCell()
-        Self.applyParams(params, to: cell)
+        Self.applyParams(params, to: cell, customImage: image)
         emitter.emitterCells = [cell]
         emitter.emitterShape = .rectangle
         emitter.emitterMode = .volume
@@ -79,7 +91,7 @@ final class ParticleLayerRenderer: AnimatedLayerRenderer {
     func updateParams(_ next: ChromeAnimationLayer.Params) {
         guard let nextParticle = next.particle else { return }
         self.params = nextParticle
-        Self.applyParams(nextParticle, to: emitterCell)
+        Self.applyParams(nextParticle, to: emitterCell, customImage: customImage)
         // Re-seat the cell so Core Animation picks up the changes.
         emitterLayer.emitterCells = [emitterCell]
     }
@@ -114,22 +126,30 @@ final class ParticleLayerRenderer: AnimatedLayerRenderer {
 
     // MARK: - Params application
 
-    private static func applyParams(_ p: ParticleParams, to cell: CAEmitterCell) {
+    private static func applyParams(_ p: ParticleParams, to cell: CAEmitterCell, customImage: NSImage?) {
         cell.birthRate = Float(p.birthRate)
         cell.lifetime = Float(p.lifetime)
         cell.lifetimeRange = Float(p.lifetimeRange ?? 0)
+        // Smooth fade-out across each particle's lifetime so particles
+        // dissolve organically instead of popping out at expiry.
+        cell.alphaSpeed = -1.0 / Float(max(p.lifetime, 0.2))
         cell.velocity = CGFloat(p.velocity)
         cell.velocityRange = CGFloat(p.velocityRange ?? 0)
+        cell.yAcceleration = CGFloat(p.yAcceleration ?? 0)
         cell.emissionLongitude = CGFloat(p.emissionAngle)
         cell.emissionRange = CGFloat(p.emissionRange)
         cell.scale = CGFloat(p.scale)
         cell.scaleRange = CGFloat(p.scaleRange ?? 0)
+        cell.scaleSpeed = CGFloat(p.scaleSpeed ?? 0)
+        cell.spin = CGFloat(p.spin ?? 0)
+        cell.spinRange = CGFloat(p.spinRange ?? 0)
 
         if let color = NSColor(hex: p.color) {
             cell.color = color.cgColor
         }
 
-        cell.contents = resolveImage(for: p)?.cgImage
+        let image = resolveImage(for: p, customImage: customImage)
+        cell.contents = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image?.cgImage
 
         // `compositingFilter` implements Req 6.4's additive / screen
         // blend modes. `.plusL` is the linear-light additive blend;
@@ -147,15 +167,12 @@ final class ParticleLayerRenderer: AnimatedLayerRenderer {
         }
     }
 
-    /// Produce a CGImage for the cell. Uses the skin-provided image
-    /// if present; otherwise synthesizes a soft dot (Req 6.3).
-    private static func resolveImage(for p: ParticleParams) -> NSImage? {
-        if let _ = p.image {
-            // Skin-provided image path resolution happens in a
-            // future PR that threads skinDir into install; MVP
-            // falls back to the soft dot so tests + prototype
-            // skins don't need art assets on disk yet.
-            return softDotImage()
+    /// Resolve the sprite image for a particle cell: custom asset when
+    /// `params.image` is declared and loaded, otherwise the procedural
+    /// soft-dot fallback (Req 6.3).
+    private static func resolveImage(for p: ParticleParams, customImage: NSImage?) -> NSImage? {
+        if p.image != nil, let customImage {
+            return customImage
         }
         return softDotImage()
     }

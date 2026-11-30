@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 // MARK: - Chrome v4 mode branch
 //
@@ -16,9 +15,7 @@ import Foundation
 //
 // The existing pre-v4 `applyWindowShape` branch still runs for every
 // v1/v2/v3 skin — this branch only fires when `loaded.chrome != nil`
-// (Req 16.1 backward-compat invariant). No in-tree skin declares a
-// `chrome` field yet (PR #14–#16 migrate the reference skins), so
-// this branch is effectively dormant on `main` until those land.
+// (Req 16.1 backward-compat invariant).
 
 extension MainWindowController {
 
@@ -43,6 +40,7 @@ extension MainWindowController {
         }
 
         let previousResponder = window.firstResponder
+        teardownActiveChromeOverlays(restoreStandardLayout: loaded.layout?.islands == nil)
         let nominal = NSSize(width: chrome.width, height: chrome.height)
         let newWindow = reconstructAsBorderlessTransparent(size: nominal)
 
@@ -65,6 +63,18 @@ extension MainWindowController {
             in: shapedContent
         )
         installValidatedChromeAnimations(from: loaded, into: hostView)
+        let debugShape: WindowShapeDescriptor?
+        if case .polygons(let polygons) = loaded.windowShape?.kind {
+            debugShape = WindowShapeDescriptor(kind: .polygons, polygons: polygons, maskPath: nil)
+        } else {
+            debugShape = nil
+        }
+        installChromeDebugOverlayIfEnabled(
+            chrome: chrome,
+            baseImage: baseImage,
+            windowShape: debugShape,
+            into: hostView
+        )
         let interior = installInteriorView(
             interiorRect: chrome.interiorRect,
             interiorPath: chrome.interiorPath,
@@ -87,7 +97,10 @@ extension MainWindowController {
         currentChromeHostView = hostView
         currentChromeInteriorView = interior
         attachAppContentHost(to: interior)
-        let chromeLayout = chromeResolvedLayout(loaded.layout)
+        if loaded.layout?.islands == nil {
+            interior.layoutSubtreeIfNeeded()
+        }
+        let chromeLayout = loaded.layout?.withNormalizedSeam()
 
         // Lock nominal size so chrome coords map 1:1 to the content
         // view. v4 chrome is fixed-size by construction (Req 3.6).
@@ -206,11 +219,22 @@ extension MainWindowController {
         chromeWindowControlHoverGroup?.setZoomFullScreen(isFullScreen)
     }
 
+    private static var mercuryControlsDockRect: CGRect {
+        CGRect(x: 296, y: 16, width: 98, height: 30)
+    }
+
     private func chromeControlLeadingX(
         chrome: ChromeDescriptor,
         layout: SkinLayoutDescriptor?
     ) -> CGFloat {
+        let standardGroupWidth: CGFloat = 54
+        if let dock = layout?.windowControlsDock {
+            let dockRect = CGRect(x: dock.x, y: dock.y, width: dock.width, height: dock.height)
+            return dockRect.midX - standardGroupWidth / 2
+        }
+
         guard let layout,
+              layout.islands == nil,
               let channel = layout.channelVessel,
               let seam = layout.seam else {
             return 7
@@ -223,10 +247,8 @@ extension MainWindowController {
             // Coordinate space is chrome-image top-left; frame x is
             // unchanged by AppKit's bottom-left y conversion.
             let mainBodyX = CGFloat(chrome.interiorRect.x) + channel.size + seam.thickness
-            let standardGroupWidth: CGFloat = 54
             if layout.screenVessel?.variant == .mercuryScreenBody {
-                let mercuryDock = CGRect(x: 296, y: 16, width: 98, height: 30)
-                return mercuryDock.midX - standardGroupWidth / 2
+                return Self.mercuryControlsDockRect.midX - standardGroupWidth / 2
             }
             return mainBodyX + 18
         case .unsupported:
@@ -234,24 +256,14 @@ extension MainWindowController {
         }
     }
 
-    private func chromeResolvedLayout(_ layout: SkinLayoutDescriptor?) -> SkinLayoutDescriptor? {
-        guard var layout else { return nil }
-        guard let vesselGap = layout.vesselGap else { return layout }
-
-        if var seam = layout.seam {
-            seam.thickness = vesselGap
-            layout.seam = seam
-        } else {
-            layout.seam = SeamLayoutDescriptor(thickness: vesselGap, style: .flat)
-        }
-        return layout
-    }
-
     private func chromeControlTopY(layout: SkinLayoutDescriptor?) -> CGFloat {
-        if layout?.screenVessel?.variant == .mercuryScreenBody {
-            let mercuryDock = CGRect(x: 296, y: 16, width: 98, height: 30)
-            let buttonSize: CGFloat = 14
-            return mercuryDock.midY - buttonSize / 2
+        let buttonSize: CGFloat = 14
+        if let dock = layout?.windowControlsDock {
+            let dockRect = CGRect(x: dock.x, y: dock.y, width: dock.width, height: dock.height)
+            return dockRect.midY - buttonSize / 2
+        }
+        if layout?.islands == nil, layout?.screenVessel?.variant == .mercuryScreenBody {
+            return Self.mercuryControlsDockRect.midY - buttonSize / 2
         }
         return 6
     }
@@ -273,44 +285,44 @@ extension MainWindowController {
         let topShelfHeight = min(max(interiorTop, 32), 52)
         guard topShelfHeight > 0 else { return }
 
-        if let layout,
-           let channel = layout.channelVessel,
-           let seam = layout.seam,
-           channel.dock == .left,
-           layout.screenVessel?.variant == .mercuryScreenBody {
-            chromeDragOverlays = mercuryDeckDragHandleRects(
+        let topLeftRects: [CGRect]
+        if let configuredRects = layout?.dragRects, !configuredRects.isEmpty {
+            topLeftRects = configuredRects.map {
+                CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+            }
+        } else if let layout,
+                  layout.islands == nil,
+                  let channel = layout.channelVessel,
+                  let seam = layout.seam,
+                  channel.dock == .left,
+                  layout.screenVessel?.variant == .mercuryScreenBody {
+            topLeftRects = mercuryDeckDragHandleRects(
                 chrome: chrome,
                 channel: channel,
                 seam: seam
-            ).compactMap { rect in
-                installChromeDragOverlay(in: contentView, topLeftRect: rect, chromeHeight: chromeHeight)
-            }
-            (contentView as? ShapedContentView)?.chromeDragRegions = chromeDragOverlays.map(\.frame)
-            return
-        }
-
-        var topLeftRects: [CGRect] = []
-        if let layout,
-           let channel = layout.channelVessel,
-           let seam = layout.seam,
-           channel.dock == .left {
+            )
+        } else if let layout,
+                  layout.islands == nil,
+                  let channel = layout.channelVessel,
+                  let seam = layout.seam,
+                  channel.dock == .left {
             let mainBodyX = CGFloat(chrome.interiorRect.x) + channel.size + seam.thickness
             let trailingInset = max(0, chromeWidth - CGFloat(chrome.interiorRect.x + chrome.interiorRect.width))
-            topLeftRects.append(CGRect(
+            var rects = [CGRect(
                 x: mainBodyX,
                 y: 0,
                 width: max(0, chromeWidth - mainBodyX - trailingInset),
                 height: topShelfHeight
-            ))
-
+            )]
             if channel.variant == .mercuryControlSpine {
                 // The side spine reads as a second small window. Give
                 // its exposed top cap a grab strip without covering the
                 // launcher below it.
-                topLeftRects.append(CGRect(x: 4, y: 58, width: channel.size - 6, height: 18))
+                rects.append(CGRect(x: 4, y: 58, width: channel.size - 6, height: 18))
             }
+            topLeftRects = rects
         } else {
-            topLeftRects.append(CGRect(x: 0, y: 0, width: chromeWidth, height: topShelfHeight))
+            topLeftRects = [CGRect(x: 0, y: 0, width: chromeWidth, height: topShelfHeight)]
         }
 
         chromeDragOverlays = topLeftRects.compactMap {
@@ -389,7 +401,10 @@ extension MainWindowController {
 
     @objc private func handleChromeCloseButton(_ sender: Any?) {
         guard window.styleMask.contains(.closable) else { return }
-        window.performClose(sender)
+        if let shouldClose = window.delegate?.windowShouldClose?(window), !shouldClose {
+            return
+        }
+        window.close()
     }
 
     @objc private func handleChromeMinimizeButton(_ sender: Any?) {
@@ -443,10 +458,13 @@ extension MainWindowController {
         let mask = CALayer()
         mask.frame = rect
         if let baseImage {
-            mask.contents = baseImage
+            let sampler = AlphaHitSampler(baseImage: baseImage, logicalSize: size)
+            (contentView as? ShapedContentView)?.alphaSampler = sampler
+            mask.contents = sampler?.makeWindowMaskImage() ?? baseImage
             mask.contentsGravity = .resize
             mask.contentsScale = max(1, CGFloat(baseImage.width) / max(size.width, 1))
         } else {
+            (contentView as? ShapedContentView)?.alphaSampler = nil
             let path = CGPath(
                 roundedRect: rect,
                 cornerWidth: cornerRadius,
@@ -486,7 +504,6 @@ extension MainWindowController {
     @discardableResult
     func reconstructAsBorderlessTransparent(size: NSSize) -> ShapedBorderlessWindow {
         let oldWindow = window
-        let wasKey = oldWindow.isKeyWindow
 
         // New borderless window with the Cocoa Transparency Recipe
         // applied AT CONSTRUCTION TIME (the load-bearing invariant).
@@ -516,15 +533,8 @@ extension MainWindowController {
         // continue to find the expected view class.
         let freshContent = ShapedContentView(frame: NSRect(origin: .zero, size: size))
         // Use a layer-hosting pattern: assign the backing layer before
-        // wantsLayer=true so the layer is never nil. Using `layer?`
-        // optional chaining here would silently no-op because the view
-        // isn't in a window yet and AppKit creates backing layers lazily.
-        //
-        // IMPORTANT: CALayer() defaults to CGRect.zero frame. For a
-        // layer-hosting view, AppKit does NOT auto-sync the layer frame
-        // to the view's bounds — that is the caller's responsibility.
-        // Omitting this caused the mask to be applied to a zero-size
-        // layer that had no clipping effect.
+        // wantsLayer=true so the layer is never nil. Set the layer frame
+        // explicitly because AppKit does not auto-sync layer-hosting frames.
         let freshLayer = CALayer()
         freshLayer.frame = CGRect(origin: .zero, size: size)
         freshLayer.backgroundColor = NSColor.clear.cgColor
@@ -534,67 +544,18 @@ extension MainWindowController {
         newWindow.contentView = freshContent
         animationEngine.hostView = freshContent
 
-        // Migrate child windows (Reader Mode panel, BugReportDialog)
-        // from old → new. `addChildWindow` on the new parent handles
-        // the reparenting atomically.
-        for child in oldWindow.childWindows ?? [] {
-            oldWindow.removeChildWindow(child)
-            newWindow.addChildWindow(child, ordered: .above)
-        }
-
-        // Install delegate. Old window's delegate is nilled to
-        // suppress spurious close callbacks during the swap.
-        oldWindow.delegate = nil
-        newWindow.delegate = self
-
-        // Bring the new window online BEFORE ordering the old one
-        // out — prevents the app from going to background during the
-        // (single-frame) window-less moment.
-        if wasKey {
-            newWindow.makeKeyAndOrderFront(nil)
-        } else {
-            newWindow.orderFront(nil)
-        }
-        oldWindow.orderOut(nil)
-
-        // First responder restoration is the CALLER's job (see
-        // `applyChromeSkin`). At this point the fresh content view
-        // has no subviews — the app content is still on the OLD
-        // window. Any attempt to restore first responder here would
-        // find `responder.window === oldWindow` and drop it
-        // unconditionally, which is the dead-code path the
-        // original implementation hit.
-        newWindow.makeFirstResponder(nil)
-
-        self.window = newWindow
+        completeWindowReconstruction(newWindow, replacing: oldWindow)
         return newWindow
     }
 
-    /// Inverse of `reconstructAsBorderlessTransparent` — used when a
-    /// v4 chrome skin is replaced by a pre-v4 skin at runtime (Req
-    /// 3.1a). Constructs a standard titled window and migrates
-    /// state back. The caller installs whatever content the new
-    /// non-chrome path wants inside `window.contentView`.
     /// Reverse `applyChromeSkin`: reconstruct the window as a regular
     /// titled window and reattach the stable app host directly under
     /// the titled content root.
-    ///
-    /// This is the exit path from chrome mode. It must be called
-    /// whenever `reloadSkin` routes to a non-chrome skin while the
-    /// current window is a `ShapedBorderlessWindow`; without it the
-    /// window stays borderless permanently (no traffic lights, no
-    /// resize chrome).
     func teardownChromeSkin() {
         guard window is ShapedBorderlessWindow else { return }
 
         let previousResponder = window.firstResponder
-        chromeWindowControlHoverGroup?.invalidate()
-        chromeWindowControlHoverGroup = nil
-        chromeWindowControlButtons.removeAll()
-        tearDownChromeDragHandles()
-        currentChromeHostView?.setDensityMode(.off)
-        currentChromeHostView = nil
-        currentChromeInteriorView = nil
+        teardownActiveChromeOverlays()
 
         let newWindow = reconstructAsTitled(size: window.frame.size)
         guard let contentView = newWindow.contentView else {
@@ -604,12 +565,12 @@ extension MainWindowController {
         }
 
         attachAppContentHost(to: contentView)
+        contentView.layoutSubtreeIfNeeded()
 
         // Disable background-drag (chrome mode sets this; it's wrong
         // for the regular titled window which has a real title bar).
         newWindow.isMovableByWindowBackground = false
 
-        // Restore first responder if the view survived into the new window.
         if let responder = previousResponder as? NSView,
            responder.window === newWindow {
             newWindow.makeFirstResponder(responder)
@@ -620,9 +581,28 @@ extension MainWindowController {
         }
     }
 
+    /// Tear down all active chrome overlays, animation renderers, traffic
+    /// lights, drag handles, and pre-v4 shape trackers on the outgoing window
+    /// before constructing its replacement.
+    private func teardownActiveChromeOverlays(restoreStandardLayout: Bool = true) {
+        chromeWindowControlHoverGroup?.invalidate()
+        chromeWindowControlHoverGroup = nil
+        chromeWindowControlButtons.removeAll()
+        tearDownChromeDragHandles()
+        teardownFreeformIslands(restoreStandardLayout: restoreStandardLayout)
+        currentChromeHostView?.setDensityMode(.off)
+        chromeAnimationClock.stop()
+        acceptedChromeAnimations.removeAll()
+        currentChromeHostView?.removeFromSuperview()
+        currentChromeHostView = nil
+        currentChromeInteriorView?.removeFromSuperview()
+        currentChromeInteriorView = nil
+        tearDownOldCAMaskPath(on: window)
+        clearPreV4ShapeState()
+    }
+
     func reconstructAsTitled(size: NSSize) -> NSWindow {
         let oldWindow = window
-        let wasKey = oldWindow.isKeyWindow
         let minimumSize = Self.minimumWindowContentSize
         let contentSize = NSSize(
             width: max(size.width, minimumSize.width),
@@ -653,6 +633,16 @@ extension MainWindowController {
         )
         animationEngine.hostView = freshContent
 
+        completeWindowReconstruction(newWindow, replacing: oldWindow)
+        return newWindow
+    }
+
+    private func completeWindowReconstruction(_ newWindow: NSWindow, replacing oldWindow: NSWindow) {
+        let wasKey = oldWindow.isKeyWindow
+        newWindow.alphaValue = oldWindow.alphaValue
+        oldWindow.animationBehavior = .none
+        newWindow.animationBehavior = .none
+
         for child in oldWindow.childWindows ?? [] {
             oldWindow.removeChildWindow(child)
             newWindow.addChildWindow(child, ordered: .above)
@@ -661,6 +651,8 @@ extension MainWindowController {
         oldWindow.delegate = nil
         newWindow.delegate = self
 
+        // Bring the new window online BEFORE ordering the old one out so the
+        // app does not deactivate across the window swap.
         if wasKey {
             newWindow.makeKeyAndOrderFront(nil)
         } else {
@@ -668,12 +660,9 @@ extension MainWindowController {
         }
         oldWindow.orderOut(nil)
 
-        // First-responder restoration is the caller's job, same
-        // contract as `reconstructAsBorderlessTransparent`.
+        // First-responder restoration is the caller's job once subviews attach.
         newWindow.makeFirstResponder(nil)
-
         self.window = newWindow
-        return newWindow
     }
 
     // MARK: - Installation helpers
@@ -702,16 +691,47 @@ extension MainWindowController {
     }
 
     /// Install only animation descriptors accepted by the load-time
-    /// validator. Invalid descriptors are represented in the banner via
-    /// `LoadedSkin.validationBannerReason`; the renderer path should never
-    /// see them.
+    /// validator. Invalid descriptors are retained neither in
+    /// `acceptedChromeAnimations` nor in `ChromeHostView`, so density mode
+    /// transitions never resurrect rejected layers.
     func installValidatedChromeAnimations(from loaded: LoadedSkin, into host: ChromeHostView) {
-        guard let animations = loaded.chrome?.animations, !animations.isEmpty else { return }
+        chromeDensityMode = densityModeManager.mode
+        guard let animations = loaded.chrome?.animations, !animations.isEmpty else {
+            acceptedChromeAnimations = []
+            chromeAnimationClock.stop()
+            return
+        }
         let disabled = loaded.chromeValidation?.disabledAnimationIDs ?? []
         let accepted = animations.filter { !disabled.contains($0.id) }
-        guard !accepted.isEmpty else { return }
-        host.installAnimatedLayers(accepted)
-        chromeAnimationClock.start()
+        acceptedChromeAnimations = accepted
+        guard !accepted.isEmpty else {
+            chromeAnimationClock.stop()
+            return
+        }
+        reconcileChromeAnimationState()
+    }
+
+    /// Install `ChromeDebugOverlay` into `ChromeHostView` when
+    /// `HOLOSCAPE_PNG_CHROME_DEBUG=1` (or `forceEnable == true` in tests).
+    @discardableResult
+    func installChromeDebugOverlayIfEnabled(
+        chrome: ChromeDescriptor,
+        baseImage: CGImage,
+        windowShape: WindowShapeDescriptor?,
+        into hostView: ChromeHostView,
+        forceEnable: Bool = false
+    ) -> ChromeDebugOverlay? {
+        guard forceEnable || ChromeDebugOverlay.isEnabled else { return nil }
+        let overlay = ChromeDebugOverlay(
+            frame: hostView.bounds,
+            chrome: chrome,
+            baseImage: baseImage,
+            windowShape: windowShape,
+            renderers: hostView.renderers
+        )
+        overlay.autoresizingMask = [.width, .height]
+        hostView.addSubview(overlay)
+        return overlay
     }
 
     /// Install `InteriorView` pinned to `chrome.interiorRect`.
@@ -744,24 +764,57 @@ extension MainWindowController {
         guard let contentView = targetWindow.contentView else { return }
         contentView.layer?.mask = nil
         (contentView as? ShapedContentView)?.sampler = nil
+        (contentView as? ShapedContentView)?.alphaSampler = nil
     }
 
     // MARK: - Accessibility hooks
 
-    /// Density mode change notification target. Plumbs changes to
-    /// `ChromeHostView.setDensityMode` so animated layers honor Off /
-    /// Minimal / Full.
+    /// Density mode change notification target. Updates `chromeDensityMode`
+    /// and reconciles animated layers against both density mode and Reduce Motion.
     func updateDensityModeOnChrome(_ mode: DensityModeManager.Mode) {
-        currentChromeHostView?.setDensityMode(mode)
+        chromeDensityMode = mode
+        reconcileChromeAnimationState()
     }
 
-    /// Accessibility Reduce Motion change hook. Freezes/resumes the
-    /// animation clock when the system setting changes.
+    /// Accessibility Reduce Motion change hook. Reconciles animated layers
+    /// against both Reduce Motion and the active density mode so unrelated
+    /// display changes never unpause `.minimal` or reactivate `.off`.
     func handleReduceMotionChange() {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            currentChromeHostView?.freezeForReduceMotion()
-        } else {
-            currentChromeHostView?.resumeFromReduceMotion()
+        reconcileChromeAnimationState()
+    }
+
+    /// Reconciles `currentChromeHostView` renderers and `chromeAnimationClock`
+    /// with `chromeDensityMode` and `isReduceMotionEnabled()`, restoring from
+    /// validated `acceptedChromeAnimations` whenever layers were torn down.
+    func reconcileChromeAnimationState() {
+        guard let host = currentChromeHostView else {
+            chromeAnimationClock.stop()
+            return
+        }
+        switch chromeDensityMode {
+        case .off:
+            host.setDensityMode(.off)
+        case .minimal:
+            if host.renderers.isEmpty, !acceptedChromeAnimations.isEmpty {
+                host.installAnimatedLayers(acceptedChromeAnimations)
+            }
+            host.setDensityMode(.minimal)
+            if isReduceMotionEnabled() {
+                host.freezeForReduceMotion()
+            }
+        case .full:
+            guard !acceptedChromeAnimations.isEmpty else {
+                chromeAnimationClock.stop()
+                return
+            }
+            if host.renderers.isEmpty {
+                host.installAnimatedLayers(acceptedChromeAnimations)
+            }
+            if isReduceMotionEnabled() {
+                host.freezeForReduceMotion()
+            } else {
+                host.setDensityMode(.full)
+            }
         }
     }
 }

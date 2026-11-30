@@ -106,6 +106,75 @@ final class TerminalFileInputTests: XCTestCase {
         XCTAssertTrue(terminal.insertFileInput(from: pasteboard))
         XCTAssertEqual(String(decoding: terminal.sentBytes, as: UTF8.self), "'/tmp/screenshot one.png'")
     }
+
+    func testCanAcceptRecognizesImageConformersAndRejectsPlainText() {
+        let jpegPasteboard = NSPasteboard(name: NSPasteboard.Name("TerminalFileInputTests-\(UUID().uuidString)"))
+        jpegPasteboard.clearContents()
+        let jpegType = NSPasteboard.PasteboardType("public.jpeg")
+        XCTAssertTrue(jpegPasteboard.setData(Data([0xFF, 0xD8, 0xFF]), forType: jpegType))
+        XCTAssertTrue(TerminalFileInput.canAccept(from: jpegPasteboard))
+
+        let textPasteboard = NSPasteboard(name: NSPasteboard.Name("TerminalFileInputTests-\(UUID().uuidString)"))
+        textPasteboard.clearContents()
+        XCTAssertTrue(textPasteboard.setString("plain text", forType: .string))
+        XCTAssertFalse(TerminalFileInput.canAccept(from: textPasteboard))
+    }
+
+    func testPaddedInsertionTextAddsSeparatingSpacesAroundNonWhitespace() {
+        XCTAssertEqual(
+            TerminalFileInput.paddedInsertionText("'/tmp/a.png'", in: "open", replacementRange: NSRange(location: 4, length: 0)),
+            " '/tmp/a.png'"
+        )
+        XCTAssertEqual(
+            TerminalFileInput.paddedInsertionText("'/tmp/a.png'", in: "open ", replacementRange: NSRange(location: 5, length: 0)),
+            "'/tmp/a.png'"
+        )
+        XCTAssertEqual(
+            TerminalFileInput.paddedInsertionText("'/tmp/a.png'", in: "open--flag", replacementRange: NSRange(location: 4, length: 0)),
+            " '/tmp/a.png' "
+        )
+    }
+
+    func testAttachmentMatchesAndRemovalRangeCleanWhitespaceWithUnicodePrefix() throws {
+        let draft = "📸 '/tmp/a.png' '/tmp/b.png'"
+        let matches = TerminalFileInput.attachedFileMatches(in: draft)
+        XCTAssertEqual(matches.count, 2)
+
+        let firstRemoval = try XCTUnwrap(TerminalFileInput.removalRange(forAttachmentAt: matches[0].range, in: draft))
+        let afterFirst = (draft as NSString).replacingCharacters(in: firstRemoval, with: "")
+        XCTAssertEqual(afterFirst, "📸 '/tmp/b.png'")
+
+        let secondMatches = TerminalFileInput.attachedFileMatches(in: afterFirst)
+        let secondRemoval = try XCTUnwrap(TerminalFileInput.removalRange(forAttachmentAt: secondMatches[0].range, in: afterFirst))
+        XCTAssertEqual((afterFirst as NSString).replacingCharacters(in: secondRemoval, with: ""), "📸")
+    }
+
+    func testThumbnailImageDownscalesRealPNGAndReturnsNilWhenMissing() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TerminalFileInputThumb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appendingPathComponent("wide.png")
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 64,
+            pixelsHigh: 32,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 256,
+            bitsPerPixel: 32
+        )!
+        let pngData = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try pngData.write(to: url)
+
+        let thumb = try XCTUnwrap(TerminalFileInput.thumbnailImage(forPath: url.path, maxPixelSize: 24))
+        XCTAssertLessThanOrEqual(max(thumb.size.width, thumb.size.height), 24)
+        XCTAssertNil(TerminalFileInput.thumbnailImage(forPath: dir.appendingPathComponent("absent.png").path))
+    }
 }
 
 @MainActor

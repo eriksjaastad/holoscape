@@ -24,13 +24,19 @@ class SidebarView: NSView {
 
     private static let containerBg = NSColor(hex: "#121b27")!.cgColor
 
+    @MainActor
+    final class DocumentView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
     private let scrollView = NSScrollView()
+    private let documentView = DocumentView()
     private let stackView = NSStackView()
     private var tabEntries: [UUID: SidebarTabEntry] = [:]
     private var activeChannelId: UUID?
 
     private let entryHeight: CGFloat = 54
-    private let sidebarWidth: CGFloat = 220
+    private var lastLayoutSize: CGSize = .zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -82,9 +88,10 @@ class SidebarView: NSView {
 
     override func layout() {
         super.layout()
+        guard bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
         // Re-apply the container fill so gradient sublayers and ninepatch
-        // image fills resize with the sidebar. Solid-color reassignment
-        // is cheap; gradient + image rendering depends on current bounds.
+        // image fills resize with the sidebar.
         refreshFromSkin()
     }
 
@@ -97,11 +104,14 @@ class SidebarView: NSView {
         stackView.spacing = 2
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
+        documentView.translatesAutoresizingMaskIntoConstraints = false
+        documentView.addSubview(stackView)
+
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
-        scrollView.documentView = stackView
+        scrollView.documentView = documentView
         addSubview(scrollView)
 
         NSLayoutConstraint.activate([
@@ -109,9 +119,11 @@ class SidebarView: NSView {
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stackView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            stackView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            stackView.topAnchor.constraint(equalTo: documentView.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: documentView.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: documentView.trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: documentView.bottomAnchor),
         ])
     }
 
@@ -121,12 +133,13 @@ class SidebarView: NSView {
         pinnedIds: Set<UUID> = [],
         notifications: [UUID: String] = [:],
         now: Date = Date(),
-        staleThreshold: TimeInterval = 45 * 60
+        staleThreshold: TimeInterval = 45 * 60,
+        resolvedLabels: [UUID: String]? = nil
     ) {
         activeChannelId = activeId
 
         let currentIds = Set(channels.map { $0.channelId })
-        let resolvedLabels = ChannelDisplayLabelResolver.labels(for: channels)
+        let labels = resolvedLabels ?? ChannelDisplayLabelResolver.labels(for: channels)
 
         // Remove entries for channels that no longer exist
         for (id, entry) in tabEntries where !currentIds.contains(id) {
@@ -144,8 +157,9 @@ class SidebarView: NSView {
             if let existing = tabEntries[channel.channelId] {
                 // Update in place — no alloc, no constraint churn
                 existing.configure(
-                    label: resolvedLabels[channel.channelId] ?? channel.displayLabel,
+                    label: labels[channel.channelId] ?? channel.displayLabel,
                     channelType: channel.channelType,
+                    tabIdentityIndicator: channel.tabIdentityIndicator,
                     navigationContext: channel.navigationContext,
                     hasUnread: channel.hasUnread,
                     state: channel.state,
@@ -166,10 +180,13 @@ class SidebarView: NSView {
             } else {
                 // New channel — create entry
                 let entry = SidebarTabEntry(frame: .zero)
+                entry.sidebarView = self
+                entry.channelId = channel.channelId
                 entry.skinContext = skinContext
                 entry.configure(
-                    label: resolvedLabels[channel.channelId] ?? channel.displayLabel,
+                    label: labels[channel.channelId] ?? channel.displayLabel,
                     channelType: channel.channelType,
+                    tabIdentityIndicator: channel.tabIdentityIndicator,
                     navigationContext: channel.navigationContext,
                     hasUnread: channel.hasUnread,
                     state: channel.state,
@@ -181,7 +198,6 @@ class SidebarView: NSView {
                     recoveryAction: channel.state == .stale ? channel.recoveryAction : nil,
                     hasStaleInteraction: hasStaleInteraction
                 )
-                entry.channelId = channel.channelId
                 entry.target = self
                 entry.action = #selector(entryClicked(_:))
                 entry.translatesAutoresizingMaskIntoConstraints = false
@@ -197,7 +213,7 @@ class SidebarView: NSView {
         }
 
         // Force layout then auto-scroll to the active entry
-        stackView.layoutSubtreeIfNeeded()
+        documentView.layoutSubtreeIfNeeded()
         if let activeId, let activeEntry = tabEntries[activeId] {
             activeEntry.scrollToVisible(activeEntry.bounds)
         }
@@ -247,11 +263,15 @@ class SidebarTabEntry: HoverTrackingButton {
     // different colors at the same moment without a shared snapshot
     // lighting them both up.
     private static let defaultActiveBg = NSColor(hex: "#24485b")!.cgColor
+    private static let defaultHoverBg = NSColor(hex: "#1a2838")!.cgColor
+    private static let defaultPressedBg = NSColor(hex: "#1b3040")!.cgColor
     private static let defaultPermissionBg = NSColor(hex: "#4a391f")!.cgColor
     private static let defaultPermissionText = NSColor(hex: "#f0c674")!
     private static let defaultIdleBg = NSColor(hex: "#173a35")!.cgColor
     private static let defaultIdleText = NSColor(hex: "#75e6bd")!
     private static let defaultUnreadBg = NSColor(hex: "#203447")!.cgColor
+    private static let defaultMetadataText = NSColor(hex: "#aebfcd")!
+    private static let defaultStatusText = NSColor(hex: "#9db0c3")!
 
     // Per-entry reactive snapshot. Isolated from the shared snapshot
     // that drives global animations — writes here affect ONLY this
@@ -269,19 +289,25 @@ class SidebarTabEntry: HoverTrackingButton {
     /// the current state without the caller re-running updateTabs.
     private var lastConfigure: (() -> Void)?
 
+    weak var sidebarView: SidebarView?
     var channelId: UUID?
-    private var stableTypePrefix = "Shell"
+    private(set) var isPressed = false
 
+    private let leadingPill = NSView()
+    private var leadingPillHeightConstraint: NSLayoutConstraint?
     private let labelField = NSTextField(labelWithString: "")
     private let metadataField = NSTextField(labelWithString: "")
     private let statusTextField = NSTextField(labelWithString: "")
-    private let unreadDot = NSView()
     private let statusIndicator = NSTextField(labelWithString: "")
 
+    var labelTextForTesting: String { labelField.stringValue }
     var detailTextForTesting: String { metadataField.stringValue }
     var stateMarkerForTesting: String { statusIndicator.stringValue }
     var statusTextForTesting: String { statusTextField.stringValue }
     var stateMarkerFrameForTesting: NSRect { statusIndicator.frame }
+    var leadingPillHiddenForTesting: Bool { leadingPill.isHidden }
+    var leadingPillFrameForTesting: NSRect { leadingPill.frame }
+    var leadingPillColorForTesting: CGColor? { leadingPill.layer?.backgroundColor }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -323,10 +349,24 @@ class SidebarTabEntry: HoverTrackingButton {
         configureLast()
     }
 
+    func setPressedState(_ pressed: Bool) {
+        guard isPressed != pressed else { return }
+        isPressed = pressed
+        configureLast()
+    }
+
     func rowSurfaceKey(isActive: Bool, preservesSemanticState: Bool) -> SurfaceKey {
         if isActive { return .sidebarRowSelected }
         if preservesSemanticState { return .sidebarRowNormal }
+        if isPressed { return .sidebarRowPressed }
         return isPointerInside ? .sidebarRowHover : .sidebarRowNormal
+    }
+
+    func rowSpriteState(isActive: Bool) -> SpriteState {
+        if isPressed { return .pressed }
+        if isPointerInside { return .hover }
+        if isActive { return .active }
+        return .normal
     }
 
     /// Amplify Task 13 — apply skin-defined font to the row's labels.
@@ -349,25 +389,26 @@ class SidebarTabEntry: HoverTrackingButton {
         }
     }
 
-    /// Resolve a row fill via SkinContext against this entry's own
-    /// snapshot — so state variants (unread, permission, idle) read the
-    /// per-row values written in `applyConfigure`. Returns nil when no
-    /// context is wired or the fill isn't a color.
-    private func cgRowFill(for key: SurfaceKey) -> CGColor? {
-        guard let ctx = skinContext else { return nil }
-        if case .color(let ns) = ctx.currentState(for: key, with: snapshot).fill {
-            return ns.cgColor
+    /// Apply the resolved surface fill (solid color, gradient, image,
+    /// ninepatch, or sprite sheet) via `SkinContext.applyFill`.
+    private func applySurfaceFill(
+        _ resolved: SkinContext.ResolvedSurface?,
+        to targetLayer: CALayer,
+        spriteState: SpriteState = .normal,
+        fallbackColor: CGColor?
+    ) {
+        guard let ctx = skinContext, let resolved else {
+            targetLayer.contents = nil
+            targetLayer.backgroundColor = fallbackColor
+            return
         }
-        NSLog("SidebarTabEntry: non-color fill for '\(key.rawValue)' not yet supported; falling back")
-        return nil
-    }
-
-    /// Resolve the text color driven by the current row's state variants
-    /// (e.g. permission-prompt rows get a gold label, idle-prompt rows
-    /// get a green label). Falls back to nil when no skin is wired.
-    private func nsRowText(for key: SurfaceKey) -> NSColor? {
-        guard let ctx = skinContext else { return nil }
-        return ctx.currentState(for: key, with: snapshot).text.color
+        let backingScale = window?.backingScaleFactor ?? 2.0
+        ctx.applyFill(
+            to: targetLayer,
+            from: resolved,
+            backingScale: backingScale,
+            spriteState: spriteState
+        )
     }
 
     private func resolvedSurface(for key: SurfaceKey) -> SkinContext.ResolvedSurface? {
@@ -386,6 +427,8 @@ class SidebarTabEntry: HoverTrackingButton {
         if notificationType == "permission_prompt" { return Self.defaultPermissionBg }
         if notificationType == "idle_prompt" { return Self.defaultIdleBg }
         if hasUnread { return Self.defaultUnreadBg }
+        if isPressed { return Self.defaultPressedBg }
+        if isPointerInside { return Self.defaultHoverBg }
         return nil  // Transparent — the pre-skinning default.
     }
 
@@ -422,51 +465,55 @@ class SidebarTabEntry: HoverTrackingButton {
         labelField.translatesAutoresizingMaskIntoConstraints = false
 
         metadataField.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        metadataField.textColor = NSColor(hex: "#aebfcd")!
+        metadataField.textColor = Self.defaultMetadataText
         metadataField.lineBreakMode = .byTruncatingMiddle
         metadataField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metadataField.translatesAutoresizingMaskIntoConstraints = false
-
-        unreadDot.wantsLayer = true
-        unreadDot.layer?.backgroundColor = NSColor.systemBlue.cgColor
-        unreadDot.layer?.cornerRadius = 4
-        unreadDot.translatesAutoresizingMaskIntoConstraints = false
-        unreadDot.isHidden = true
 
         statusIndicator.wantsLayer = true
         statusIndicator.layer?.cornerRadius = 4
         statusIndicator.alignment = .center
         statusIndicator.font = NSFont.systemFont(ofSize: 10, weight: .bold)
         statusIndicator.textColor = .white
+        statusIndicator.setContentHuggingPriority(.required, for: .horizontal)
+        statusIndicator.setContentCompressionResistancePriority(.required, for: .horizontal)
         statusIndicator.translatesAutoresizingMaskIntoConstraints = false
 
         statusTextField.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        statusTextField.textColor = NSColor(hex: "#9db0c3")!
+        statusTextField.textColor = Self.defaultStatusText
         statusTextField.lineBreakMode = .byTruncatingTail
         statusTextField.setContentHuggingPriority(.required, for: .horizontal)
         statusTextField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusTextField.translatesAutoresizingMaskIntoConstraints = false
 
+        leadingPill.wantsLayer = true
+        leadingPill.layer?.cornerRadius = 1.5
+        leadingPill.isHidden = true
+        leadingPill.translatesAutoresizingMaskIntoConstraints = false
+
         // Subviews are decorative parts of a single accessible button — they must
         // not be accessibility elements, otherwise the hit test resolves to the
         // child NSTextField instead of the entry.
-        for child in [unreadDot, statusIndicator, labelField, metadataField, statusTextField] as [NSView] {
+        for child in [leadingPill, statusIndicator, labelField, metadataField, statusTextField] as [NSView] {
             child.setAccessibilityElement(false)
         }
 
-        addSubview(unreadDot)
+        addSubview(leadingPill)
         addSubview(statusIndicator)
         addSubview(labelField)
         addSubview(metadataField)
         addSubview(statusTextField)
 
-        NSLayoutConstraint.activate([
-            unreadDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            unreadDot.centerYAnchor.constraint(equalTo: centerYAnchor),
-            unreadDot.widthAnchor.constraint(equalToConstant: 8),
-            unreadDot.heightAnchor.constraint(equalToConstant: 8),
+        let pillHeight = leadingPill.heightAnchor.constraint(equalToConstant: 24)
+        leadingPillHeightConstraint = pillHeight
 
-            statusIndicator.leadingAnchor.constraint(equalTo: unreadDot.trailingAnchor, constant: 6),
+        NSLayoutConstraint.activate([
+            leadingPill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            leadingPill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leadingPill.widthAnchor.constraint(equalToConstant: 3),
+            pillHeight,
+
+            statusIndicator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             statusIndicator.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusIndicator.widthAnchor.constraint(greaterThanOrEqualToConstant: 14),
             statusIndicator.heightAnchor.constraint(equalToConstant: 14),
@@ -484,14 +531,36 @@ class SidebarTabEntry: HoverTrackingButton {
         ])
     }
 
-    func configure(label: String, channelType: ChannelType = .shell, navigationContext: ChannelNavigationContext? = nil, hasUnread: Bool, state: ChannelState, persistentState: PersistentChannelState? = nil, isActive: Bool, elapsedTime: String? = nil, isPinned: Bool = false, notificationType: String? = nil, recoveryAction: ChannelRecoveryAction? = nil, hasStaleInteraction: Bool = false) {
+    func configure(
+        label: String,
+        channelType: ChannelType = .shell,
+        tabIdentityIndicator: ChannelTabIdentityIndicator? = nil,
+        navigationContext: ChannelNavigationContext? = nil,
+        hasUnread: Bool,
+        state: ChannelState,
+        persistentState: PersistentChannelState? = nil,
+        isActive: Bool,
+        elapsedTime: String? = nil,
+        isPinned: Bool = false,
+        notificationType: String? = nil,
+        recoveryAction: ChannelRecoveryAction? = nil,
+        hasStaleInteraction: Bool = false
+    ) {
         // Stash the call so a later skin swap can re-apply the same
         // state without the caller re-running updateTabs.
         lastConfigure = { [weak self] in
             self?.applyConfigure(
-                label: label, channelType: channelType, navigationContext: navigationContext, hasUnread: hasUnread,
-                state: state, persistentState: persistentState, isActive: isActive, elapsedTime: elapsedTime,
-                isPinned: isPinned, notificationType: notificationType,
+                label: label,
+                channelType: channelType,
+                tabIdentityIndicator: tabIdentityIndicator,
+                navigationContext: navigationContext,
+                hasUnread: hasUnread,
+                state: state,
+                persistentState: persistentState,
+                isActive: isActive,
+                elapsedTime: elapsedTime,
+                isPinned: isPinned,
+                notificationType: notificationType,
                 recoveryAction: recoveryAction,
                 hasStaleInteraction: hasStaleInteraction
             )
@@ -499,11 +568,25 @@ class SidebarTabEntry: HoverTrackingButton {
         lastConfigure?()
     }
 
-    private func applyConfigure(label: String, channelType: ChannelType, navigationContext: ChannelNavigationContext?, hasUnread: Bool, state: ChannelState, persistentState: PersistentChannelState?, isActive: Bool, elapsedTime: String?, isPinned: Bool, notificationType: String?, recoveryAction: ChannelRecoveryAction?, hasStaleInteraction: Bool) {
-        self.stableTypePrefix = channelType.sidebarPrefix
-        labelField.stringValue = isPinned ? "\u{1F4CC} \(label)" : label
+    private func applyConfigure(
+        label: String,
+        channelType: ChannelType,
+        tabIdentityIndicator: ChannelTabIdentityIndicator?,
+        navigationContext: ChannelNavigationContext?,
+        hasUnread: Bool,
+        state: ChannelState,
+        persistentState: PersistentChannelState?,
+        isActive: Bool,
+        elapsedTime: String?,
+        isPinned: Bool,
+        notificationType: String?,
+        recoveryAction: ChannelRecoveryAction?,
+        hasStaleInteraction: Bool
+    ) {
+        let identityPrefixedLabel = (tabIdentityIndicator?.tabPrefix ?? "") + label
+        let displayTitle = isPinned ? "\u{1F4CC} \(identityPrefixedLabel)" : identityPrefixedLabel
+        labelField.stringValue = displayTitle
         metadataField.stringValue = navigationContext?.detailText ?? channelType.sidebarPrefix
-        unreadDot.isHidden = true  // No dots — use background colors
 
         // Map durable persistent tab truth into this row's snapshot so
         // state-variant resolution picks the right fill + text. Legacy
@@ -605,37 +688,71 @@ class SidebarTabEntry: HoverTrackingButton {
             preservesSemanticState: preservesSemanticState
         )
         let rowSurface = resolvedSurface(for: rowKey)
-        layer?.backgroundColor = cgRowFill(for: rowKey) ?? (isActive ? Self.defaultActiveBg : fallbackNormalBg(hasUnread: hasUnread, notificationType: effectiveNotificationType))
-        if let rowSurface, let layer {
-            skinContext?.applyBorderAndCorner(to: layer, from: rowSurface)
-        } else {
-            layer?.borderWidth = 0
+        if let layer {
+            applySurfaceFill(
+                rowSurface,
+                to: layer,
+                spriteState: rowSpriteState(isActive: isActive),
+                fallbackColor: isActive
+                    ? Self.defaultActiveBg
+                    : fallbackNormalBg(hasUnread: hasUnread, notificationType: effectiveNotificationType)
+            )
+            if let rowSurface {
+                skinContext?.applyBorderAndCorner(to: layer, from: rowSurface)
+            } else {
+                layer.borderWidth = 0
+            }
         }
         layer?.opacity = showsRoutineStaleInteraction ? 0.72 : 1.0
-        labelField.textColor = nsRowText(for: rowKey) ?? fallbackText(isActive: isActive, hasUnread: hasUnread, notificationType: effectiveNotificationType)
+        let rowTextColor = rowSurface?.text.color
+        labelField.textColor = rowTextColor ?? fallbackText(isActive: isActive, hasUnread: hasUnread, notificationType: effectiveNotificationType)
         labelField.setContentCompressionResistancePriority(needsApproval ? .defaultLow : .defaultHigh, for: .horizontal)
         statusTextField.setContentCompressionResistancePriority(needsApproval ? .required : .defaultLow, for: .horizontal)
         if needsApproval {
-            statusTextField.textColor = nsRowText(for: .sidebarRowNormal) ?? Self.defaultPermissionText
+            let approvalColor = isActive
+                ? resolvedSurface(for: .sidebarRowNormal)?.text.color
+                : rowTextColor
+            statusTextField.textColor = approvalColor ?? Self.defaultPermissionText
         } else {
-            statusTextField.textColor = NSColor(hex: "#9db0c3")!
+            statusTextField.textColor = Self.defaultStatusText
+        }
+
+        if isActive {
+            leadingPill.isHidden = false
+            leadingPillHeightConstraint?.constant = 24
+            let accent = (rowSurface?.border?.color).flatMap { $0.alphaComponent > 0 ? $0 : nil }
+                ?? rowTextColor
+                ?? .white
+            leadingPill.layer?.backgroundColor = accent.cgColor
+        } else if hasUnread {
+            leadingPill.isHidden = false
+            leadingPillHeightConstraint?.constant = 8
+            let unreadAccent = rowTextColor ?? .white
+            leadingPill.layer?.backgroundColor = unreadAccent.cgColor
+        } else {
+            leadingPill.isHidden = true
         }
 
         // Status marker flows from the skin's state variant. The symbol keeps
         // running/approval/error/stale distinct when colors are unavailable.
         let indicatorSurface = resolvedSurface(for: .sidebarRowIndicator)
         statusIndicator.stringValue = indicatorSurface?.marker?.symbol ?? "•"
-        statusIndicator.layer?.backgroundColor = cgRowFill(for: .sidebarRowIndicator)
-            ?? fallbackIndicator(state: state)
-        statusIndicator.textColor = indicatorSurface?.text.color ?? .white
-        if let indicatorSurface, let indicatorLayer = statusIndicator.layer {
-            skinContext?.applyBorderAndCorner(to: indicatorLayer, from: indicatorSurface)
+        if let indicatorLayer = statusIndicator.layer {
+            applySurfaceFill(
+                indicatorSurface,
+                to: indicatorLayer,
+                fallbackColor: fallbackIndicator(state: state)
+            )
+            if let indicatorSurface {
+                skinContext?.applyBorderAndCorner(to: indicatorLayer, from: indicatorSurface)
+            }
         }
+        statusIndicator.textColor = indicatorSurface?.text.color ?? .white
 
         // NSButton provides native accessibility — just set the metadata.
         // The title shows the dynamic display label (may change with directory).
         // The identifier uses the label for test discoverability.
-        let accessibleTitle = isPinned ? "\u{1F4CC} \(label)" : label
+        let accessibleTitle = displayTitle
         setAccessibilityTitle(accessibleTitle)
         setAccessibilityLabel(
             needsApproval
@@ -644,14 +761,25 @@ class SidebarTabEntry: HoverTrackingButton {
         )
         setAccessibilityIdentifier("sidebar-\(label)")
 
+        let richToolTip = Self.formattedToolTip(
+            displayTitle: displayTitle,
+            channelType: channelType,
+            tabIdentityIndicator: tabIdentityIndicator,
+            navigationContext: navigationContext,
+            state: state,
+            persistentState: persistentState,
+            needsApproval: needsApproval,
+            showsRoutineStaleInteraction: showsRoutineStaleInteraction,
+            recoveryAction: recoveryAction
+        )
+        toolTip = richToolTip
+
         if let recoveryAction, state == .stale {
             let guidance = recoveryAction.operatorGuidance
-            toolTip = guidance
             setAccessibilityValue("stale: \(recoveryAction.surfaceStatusText)")
             let context = navigationContext?.accessibilityDescription
             setAccessibilityHelp([context, guidance].compactMap { $0 }.joined(separator: ". "))
         } else {
-            toolTip = navigationContext?.locationPath
             setAccessibilityHelp(navigationContext?.accessibilityDescription)
         }
 
@@ -695,12 +823,71 @@ class SidebarTabEntry: HoverTrackingButton {
     }
 
     override func mouseDown(with event: NSEvent) {
+        setPressedState(true)
+        defer { setPressedState(false) }
         if let action, let target {
             NSApp.sendAction(action, to: target, from: self)
         }
     }
 
+    private static func formattedToolTip(
+        displayTitle: String,
+        channelType: ChannelType,
+        tabIdentityIndicator: ChannelTabIdentityIndicator?,
+        navigationContext: ChannelNavigationContext?,
+        state: ChannelState,
+        persistentState: PersistentChannelState?,
+        needsApproval: Bool,
+        showsRoutineStaleInteraction: Bool,
+        recoveryAction: ChannelRecoveryAction?
+    ) -> String {
+        let identity = tabIdentityIndicator?.accessibilityLabel ?? navigationContext?.identityLabel
+        let clientIdentity: String
+        if let identity, !identity.isEmpty,
+           identity.caseInsensitiveCompare(channelType.sidebarPrefix) != .orderedSame {
+            clientIdentity = "\(channelType.sidebarPrefix) • \(identity)"
+        } else {
+            clientIdentity = channelType.sidebarPrefix
+        }
+
+        let stateLabel: String
+        if needsApproval || persistentState?.kind == .needsApproval {
+            stateLabel = "awaiting approval"
+        } else if persistentState?.kind == .disconnected || state == .disconnected {
+            stateLabel = "disconnected"
+        } else if persistentState?.kind == .error {
+            stateLabel = persistentState?.reason.map { "error: \($0)" } ?? "error"
+        } else if state == .stale || persistentState?.kind == .stale {
+            if let recoveryAction {
+                stateLabel = "stale (\(recoveryAction.surfaceStatusText))"
+            } else if let reason = persistentState?.reason {
+                stateLabel = "stale (\(reason))"
+            } else {
+                stateLabel = "stale"
+            }
+        } else if state == .connecting {
+            stateLabel = "connecting"
+        } else if showsRoutineStaleInteraction {
+            stateLabel = "stale (idle)"
+        } else {
+            stateLabel = "active"
+        }
+
+        var lines = ["\(displayTitle) (\(clientIdentity))"]
+        if let location = navigationContext?.locationPath, !location.isEmpty {
+            lines.append(location)
+        }
+        lines.append("State: \(stateLabel)")
+        if let recoveryAction, state == .stale {
+            lines.append(recoveryAction.operatorGuidance)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
-        return superview?.superview?.superview?.menu(for: event)
+        if let sidebarView, let channelId {
+            return sidebarView.sidebarDelegate?.sidebarView(sidebarView, contextMenuForChannelWithId: channelId)
+        }
+        return super.menu(for: event)
     }
 }

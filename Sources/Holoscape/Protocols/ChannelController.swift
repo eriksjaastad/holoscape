@@ -14,8 +14,14 @@ protocol ChannelController: AnyObject {
     var persistentState: PersistentChannelState { get }
     var contentView: NSView { get }
     var recoveryAction: ChannelRecoveryAction? { get }
+    var persistedBrokerSessionID: BrokerSessionID? { get }
+    var persistedWorkingDirectory: String? { get }
     var tabIdentityIndicator: ChannelTabIdentityIndicator? { get }
     var navigationContext: ChannelNavigationContext { get }
+
+    func applyAppearance(_ config: AppearanceConfig)
+    func applySkinContext(_ skinContext: SkinContext?)
+    func applyPresentation(skinContext: SkinContext?, appearance: AppearanceConfig)
 
     func sendInput(_ text: String)
     func submitInput(
@@ -67,6 +73,15 @@ extension ChannelController {
     }
     var recoveryAction: ChannelRecoveryAction? {
         state == .disconnected ? .reconnect : nil
+    }
+    var persistedBrokerSessionID: BrokerSessionID? { nil }
+    var persistedWorkingDirectory: String? { nil }
+
+    func applyAppearance(_ config: AppearanceConfig) {}
+    func applySkinContext(_ skinContext: SkinContext?) {}
+    func applyPresentation(skinContext: SkinContext?, appearance: AppearanceConfig) {
+        applySkinContext(skinContext)
+        applyAppearance(appearance)
     }
 
     func applyPersistentState(_ state: PersistentChannelState) {}

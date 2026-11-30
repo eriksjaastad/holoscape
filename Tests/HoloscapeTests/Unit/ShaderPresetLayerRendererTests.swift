@@ -19,6 +19,46 @@ final class ShaderPresetLayerRendererTests: XCTestCase {
         XCTAssertNotNil(r)
         XCTAssertNotNil(r?.layer.backgroundColor,
             "glow layer must install with a background color")
+        XCTAssertEqual(
+            r?.layer.backgroundColor.flatMap { NSColor(cgColor: $0)?.alphaComponent } ?? 1,
+            0,
+            accuracy: 0.001,
+            "glow layer backgroundColor must stay clear so volumetric bloom derives from the radial gradient bitmap"
+        )
+
+        XCTAssertNotNil(r?.layer.contents, "glow layer must render a radial gradient bitmap in contents")
+        if let contents = r?.layer.contents {
+            XCTAssertEqual(CFGetTypeID(contents as CFTypeRef), CGImage.typeID)
+            let bitmap = contents as! CGImage
+            let cornerAlpha = pixelAlpha(in: bitmap, x: 0, y: 0)
+            let centerAlpha = pixelAlpha(in: bitmap, x: bitmap.width / 2, y: bitmap.height / 2)
+            XCTAssertEqual(cornerAlpha, 0, "radial glow bitmap must decay to zero alpha at corners")
+            XCTAssertGreaterThan(centerAlpha, cornerAlpha, "center pixel must carry peak radial glow alpha")
+        }
+    }
+
+    private func pixelAlpha(in image: CGImage, x: Int, y: Int) -> UInt8 {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return 0 }
+        ctx.draw(
+            image,
+            in: CGRect(
+                x: -CGFloat(x),
+                y: -CGFloat(image.height - 1 - y),
+                width: CGFloat(image.width),
+                height: CGFloat(image.height)
+            )
+        )
+        return pixel[3]
     }
 
     func testScanlinesPresetBuilds() {
@@ -106,8 +146,9 @@ final class ShaderPresetLayerRendererTests: XCTestCase {
         XCTAssertEqual(r.layer.opacity, pausedOpacity, accuracy: 0.001,
             "Paused tick must not mutate layer state")
         r.resume()
-        r.tick(phaseSeconds: 5)
-        XCTAssertNotNil(r.layer.opacity)
+        r.tick(phaseSeconds: 0.25)
+        XCTAssertGreaterThan(abs(r.layer.opacity - pausedOpacity), 0.01,
+            "Resumed tick must resume mutating layer state")
     }
 
     // MARK: - Z-order

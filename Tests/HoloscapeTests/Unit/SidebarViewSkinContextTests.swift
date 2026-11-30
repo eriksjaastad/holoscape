@@ -108,9 +108,7 @@ final class SidebarViewSkinContextTests: XCTestCase {
 
         // Dig the entry out of the stack view — it's the first
         // arranged subview under the scroll view.
-        guard let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
-              let stack = scroll.documentView as? NSStackView,
-              let entry = stack.arrangedSubviews.first as? SidebarTabEntry else {
+        guard let entry = firstSidebarEntry(in: view) else {
             XCTFail("Expected one SidebarTabEntry after updateTabs")
             return
         }
@@ -132,9 +130,7 @@ final class SidebarViewSkinContextTests: XCTestCase {
 
         view.updateTabs(channels: [channel], activeId: channel.channelId)
 
-        guard let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
-              let stack = scroll.documentView as? NSStackView,
-              let entry = stack.arrangedSubviews.first as? SidebarTabEntry else {
+        guard let entry = firstSidebarEntry(in: view) else {
             XCTFail("Expected one SidebarTabEntry after updateTabs")
             return
         }
@@ -377,9 +373,7 @@ final class SidebarViewSkinContextTests: XCTestCase {
 
         view.updateTabs(channels: [channel], activeId: channel.channelId)
 
-        guard let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
-              let stack = scroll.documentView as? NSStackView,
-              let entry = stack.arrangedSubviews.first as? SidebarTabEntry else {
+        guard let entry = firstSidebarEntry(in: view) else {
             XCTFail("Expected one SidebarTabEntry after updateTabs")
             return
         }
@@ -401,15 +395,20 @@ final class SidebarViewSkinContextTests: XCTestCase {
         channel.activate()
         view.updateTabs(channels: [channel], activeId: channel.channelId)
 
-        guard let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
-              let stack = scroll.documentView as? NSStackView,
-              let entry = stack.arrangedSubviews.first as? SidebarTabEntry else {
+        guard let entry = firstSidebarEntry(in: view) else {
             XCTFail("Expected one SidebarTabEntry after updateTabs")
             return
         }
 
         XCTAssertEqual(channel.state, .active)
-        XCTAssertNil(entry.toolTip)
+        XCTAssertFalse(
+            entry.toolTip?.contains("Broker host is unavailable") == true,
+            "Recovered row must clear stale recovery tooltip: \(entry.toolTip ?? "nil")"
+        )
+        XCTAssertTrue(
+            entry.toolTip?.contains("State: active") == true,
+            "Recovered row should show active tooltip state: \(entry.toolTip ?? "nil")"
+        )
         XCTAssertEqual(entry.accessibilityHelp(), "Shell")
         XCTAssertFalse(
             entry.accessibilityHelp()?.contains("Broker host is unavailable") == true,
@@ -546,6 +545,165 @@ final class SidebarViewSkinContextTests: XCTestCase {
                                 reason: "Assigning a skin context must re-run the last configure")
     }
 
+    func testSidebarEntrySurfacesIdentityPrefixHoverPressedGradientAndMenu() throws {
+        let view = SidebarView(frame: NSRect(x: 0, y: 0, width: 220, height: 400))
+        let channel = MockChannelController(type: .agentDirect, label: "Clawed", state: .active)
+        channel.tabIdentityIndicatorOverride = .clawed
+        view.updateTabs(channels: [channel], activeId: nil)
+
+        guard let entry = firstSidebarEntry(in: view) else {
+            XCTFail("Expected one SidebarTabEntry after updateTabs")
+            return
+        }
+
+        XCTAssertEqual(entry.labelTextForTesting, "◇ Clawed")
+        XCTAssertEqual(entry.accessibilityIdentifier(), "sidebar-Clawed")
+
+        let snap = ReactiveUniformSnapshot()
+        var surfaces = SkinContext.builtInDefaults(reactive: snap).allResolvedSurfacesForTesting
+        surfaces[.sidebarRowPressed] = SkinContext.ResolvedSurface(
+            fill: .gradient(.vertical, [
+                GradientStop(offset: 0, color: "#112233"),
+                GradientStop(offset: 1, color: "#445566"),
+            ]),
+            border: nil, corner: .uniform(4), padding: .init(),
+            shadow: nil, font: nil,
+            text: .init(color: .white, shadow: nil),
+            animation: nil, states: []
+        )
+        entry.skinContext = SkinContext(surfaces: surfaces, reactive: snap)
+
+        entry.reconcileHoverState(pointerInside: true, applicationIsActive: true)
+        XCTAssertEqual(entry.rowSurfaceKey(isActive: false, preservesSemanticState: false), .sidebarRowHover)
+        XCTAssertEqual(entry.rowSpriteState(isActive: false), .hover)
+
+        entry.setPressedState(true)
+        XCTAssertEqual(entry.rowSurfaceKey(isActive: false, preservesSemanticState: false), .sidebarRowPressed)
+        XCTAssertEqual(entry.rowSpriteState(isActive: false), .pressed)
+        XCTAssertEqual(entry.layer?.sublayers?.contains(where: { $0 is CAGradientLayer }), true)
+
+        entry.setPressedState(false)
+        XCTAssertEqual(entry.rowSurfaceKey(isActive: false, preservesSemanticState: false), .sidebarRowHover)
+    }
+
+    func testSplitPaneViewRespectsTerminalContainerPaddingSurfaceWithDefaultFallback() {
+        let pane = SplitPaneView(paneId: UUID())
+        let child = NSView(frame: .zero)
+        pane.showContent(child)
+
+        XCTAssertEqual(pane.contentInsetsForTesting.top, 6)
+        XCTAssertEqual(pane.contentInsetsForTesting.left, 6)
+
+        let snap = ReactiveUniformSnapshot()
+        var surfaces = SkinContext.builtInDefaults(reactive: snap).allResolvedSurfacesForTesting
+        surfaces[.terminalContainerPadding] = SkinContext.ResolvedSurface(
+            fill: .color(.clear),
+            border: nil,
+            corner: .uniform(0),
+            padding: NSEdgeInsets(top: 10, left: 14, bottom: 12, right: 16),
+            shadow: nil,
+            font: nil,
+            text: .init(color: .white, shadow: nil),
+            animation: nil,
+            states: []
+        )
+        pane.skinContext = SkinContext(surfaces: surfaces, reactive: snap)
+
+        XCTAssertEqual(pane.contentInsetsForTesting.top, 10)
+        XCTAssertEqual(pane.contentInsetsForTesting.left, 14)
+        XCTAssertEqual(pane.contentInsetsForTesting.bottom, 12)
+        XCTAssertEqual(pane.contentInsetsForTesting.right, 16)
+    }
+
+    func testSidebarUsesFlippedDocumentViewTopAnchoring() {
+        let view = SidebarView(frame: NSRect(x: 0, y: 0, width: 220, height: 400))
+        let channel = MockChannelController(type: .shell, label: "Top", state: .active)
+        view.updateTabs(channels: [channel], activeId: channel.channelId)
+        view.layoutSubtreeIfNeeded()
+
+        guard let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
+              let document = scroll.documentView,
+              let entry = firstSidebarEntry(in: view) else {
+            XCTFail("Expected flipped documentView and SidebarTabEntry")
+            return
+        }
+
+        XCTAssertTrue(document.isFlipped)
+        XCTAssertNotNil(document.subviews.first(where: { $0 is NSStackView }))
+        let entryFrameInSidebar = entry.convert(entry.bounds, to: view)
+        XCTAssertEqual(entryFrameInSidebar.maxY, view.bounds.maxY, accuracy: 0.5)
+        XCTAssertGreaterThan(entryFrameInSidebar.minY, 300)
+    }
+
+    func testSidebarEntryActivePillUnreadDotAndRichTooltips() throws {
+        let entry = SidebarTabEntry(frame: NSRect(x: 0, y: 0, width: 220, height: 54))
+        let context = ChannelNavigationContext(
+            typeLabel: "Agent",
+            identityLabel: "Codex",
+            locationPath: "/Users/test/projects/holoscape"
+        )
+
+        entry.configure(
+            label: "holoscape",
+            channelType: .agentDirect,
+            tabIdentityIndicator: .codex,
+            navigationContext: context,
+            hasUnread: false,
+            state: .active,
+            persistentState: PersistentChannelState(kind: .needsApproval, source: .agentAdapter),
+            isActive: true
+        )
+        entry.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(entry.leadingPillHiddenForTesting)
+        XCTAssertEqual(entry.leadingPillFrameForTesting.width, 3, accuracy: 0.5)
+        XCTAssertEqual(entry.leadingPillFrameForTesting.height, 24, accuracy: 0.5)
+        XCTAssertEqual(entry.accessibilityIdentifier(), "sidebar-holoscape")
+        XCTAssertLessThanOrEqual(entry.leadingPillFrameForTesting.maxX, entry.stateMarkerFrameForTesting.minX)
+        let fields = entry.subviews.compactMap { $0 as? NSTextField }
+        let label = try XCTUnwrap(fields.first { $0.stringValue.contains("holoscape") })
+        let activeLabelMinX = label.frame.minX
+        XCTAssertGreaterThanOrEqual(activeLabelMinX, entry.stateMarkerFrameForTesting.maxX)
+        XCTAssertTrue(entry.toolTip?.contains("holoscape") == true)
+        XCTAssertTrue(entry.toolTip?.contains("Agent • Codex") == true)
+        XCTAssertTrue(entry.toolTip?.contains("/Users/test/projects/holoscape") == true)
+        XCTAssertTrue(entry.toolTip?.contains("State: awaiting approval") == true)
+
+        entry.configure(
+            label: "holoscape",
+            channelType: .agentDirect,
+            tabIdentityIndicator: .codex,
+            navigationContext: context,
+            hasUnread: true,
+            state: .active,
+            persistentState: PersistentChannelState(kind: .ready, source: .processLifecycle),
+            isActive: false
+        )
+        entry.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(entry.leadingPillHiddenForTesting)
+        XCTAssertEqual(entry.leadingPillFrameForTesting.width, 3, accuracy: 0.5)
+        XCTAssertEqual(entry.leadingPillFrameForTesting.height, 8, accuracy: 0.5)
+        XCTAssertEqual(label.frame.minX, activeLabelMinX, accuracy: 0.5)
+        XCTAssertTrue(entry.toolTip?.contains("State: active") == true)
+
+        entry.configure(
+            label: "holoscape",
+            channelType: .agentDirect,
+            tabIdentityIndicator: .codex,
+            navigationContext: context,
+            hasUnread: false,
+            state: .disconnected,
+            persistentState: PersistentChannelState(kind: .disconnected, source: .processLifecycle),
+            isActive: false
+        )
+        entry.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(entry.leadingPillHiddenForTesting)
+        XCTAssertEqual(label.frame.minX, activeLabelMinX, accuracy: 0.5)
+        XCTAssertTrue(entry.toolTip?.contains("State: disconnected") == true)
+    }
+
     // MARK: - Helpers
 
     /// Strict equality (0.001). Use when both sides are constructed
@@ -559,6 +717,22 @@ final class SidebarViewSkinContextTests: XCTestCase {
     /// Relaxed tolerance (0.01) for cases where the expected color is
     /// hex-derived; 8-bit hex can't represent arbitrary floating-point
     /// component values exactly (`#80` = 128/255 ≈ 0.502 vs 0.5).
+    private func firstSidebarEntry(in view: SidebarView) -> SidebarTabEntry? {
+        for subview in view.subviews {
+            guard let scroll = subview as? NSScrollView,
+                  let document = scroll.documentView else { continue }
+            if let stack = document as? NSStackView,
+               let entry = stack.arrangedSubviews.first as? SidebarTabEntry {
+                return entry
+            }
+            if let stack = document.subviews.first(where: { $0 is NSStackView }) as? NSStackView,
+               let entry = stack.arrangedSubviews.first as? SidebarTabEntry {
+                return entry
+            }
+        }
+        return nil
+    }
+
     private func assertCGColorComponentsHex(_ actual: CGColor?, _ expected: CGColor,
                                             reason: String,
                                             file: StaticString = #filePath, line: UInt = #line) {
