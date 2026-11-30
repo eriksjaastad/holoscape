@@ -41,8 +41,17 @@ class HoloscapeUITestCase: XCTestCase {
             .notRunning,
             "UI-test app must finish ephemeral broker shutdown before its isolated config is deleted"
         )
-        if app.state == .notRunning, let isolatedConfigDirectory {
-            try FileManager.default.removeItem(at: isolatedConfigDirectory)
+        if app.state == .notRunning {
+            var cleanupDirectories = Set<URL>()
+            if let isolatedConfigDirectory {
+                cleanupDirectories.insert(isolatedConfigDirectory.standardizedFileURL)
+            }
+            if let activePath = app.launchEnvironment["HOLOSCAPE_CONFIG_DIR"], !activePath.isEmpty {
+                cleanupDirectories.insert(URL(fileURLWithPath: activePath, isDirectory: true).standardizedFileURL)
+            }
+            for directory in cleanupDirectories where FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.removeItem(at: directory)
+            }
         }
         isolatedConfigDirectory = nil
     }
