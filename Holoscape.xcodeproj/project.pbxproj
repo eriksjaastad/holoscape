@@ -401,6 +401,7 @@
 		212D42D0CFEB7D851200CB46 /* ChannelRenderSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93364634AE303944F453ECE6 /* ChannelRenderSnapshot.swift */; };
 		DC82888279C622EDC781A57C /* ChannelTabIdentityIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39658C088E7CFC9C97B231E6 /* ChannelTabIdentityIndicator.swift */; };
 		1DE54674516183FF22C0E7B8 /* ChannelDisplayLabelResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D9474C1724B45D36D2DBF17 /* ChannelDisplayLabelResolver.swift */; };
+		682AE80781FEA4967FF69E86 /* ChannelOutputSearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EE0C263AAA510FD648DF622 /* ChannelOutputSearchModel.swift */; };
 		6BF13D4F945D574EFAEE28BC /* GitBranchResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88156BF1966077F719032FB0 /* GitBranchResolver.swift */; };
 		AA0F005132E21242A50154D7 /* PersistentFileOperationLocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 132FCA55955C0C45C532705A /* PersistentFileOperationLocks.swift */; };
 		F3D5BA98AE05C008E0A928BC /* ScrollbackMaintenanceFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3DED5D86965DF1E5981BF9E /* ScrollbackMaintenanceFormatting.swift */; };
@@ -411,6 +412,7 @@
 		755B7140F29E89CE153A79BE /* AgentStatusNotificationRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A29D0A4883A52D0464A3E29 /* AgentStatusNotificationRoutingTests.swift */; };
 		D79AECE1C3CAAF3601F721BE /* BrokerThroughputStallBenchmarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70ABFD467C8C46AF3BD28F61 /* BrokerThroughputStallBenchmarkTests.swift */; };
 		36D4678CF07E9A2AF824D94A /* ChannelDisplayLabelResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03249DC7F8DC5C38E42235AA /* ChannelDisplayLabelResolverTests.swift */; };
+		651A035107657C544801D2D0 /* ChannelOutputSearchModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5487707174D21A28C8F6BE /* ChannelOutputSearchModelTests.swift */; };
 		1D1AE0A55B6B3F5A951FE441 /* ChannelRenderSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247F92267856CBB16FA4A84F /* ChannelRenderSnapshotTests.swift */; };
 		7BB4AE4C4C19984D2B762DC2 /* CrashReportScannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B7E139F5565648E4A7D8FF3 /* CrashReportScannerTests.swift */; };
 		BA2DAD4D4FDEC2B39703E390 /* DisconnectedVsStaleBrokerTruthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF6C85F869108791916DA564 /* DisconnectedVsStaleBrokerTruthTests.swift */; };
@@ -935,6 +937,7 @@
 		93364634AE303944F453ECE6 /* ChannelRenderSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelRenderSnapshot.swift; sourceTree = "<group>"; };
 		39658C088E7CFC9C97B231E6 /* ChannelTabIdentityIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelTabIdentityIndicator.swift; sourceTree = "<group>"; };
 		0D9474C1724B45D36D2DBF17 /* ChannelDisplayLabelResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelDisplayLabelResolver.swift; sourceTree = "<group>"; };
+		1EE0C263AAA510FD648DF622 /* ChannelOutputSearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelOutputSearchModel.swift; sourceTree = "<group>"; };
 		88156BF1966077F719032FB0 /* GitBranchResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitBranchResolver.swift; sourceTree = "<group>"; };
 		132FCA55955C0C45C532705A /* PersistentFileOperationLocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentFileOperationLocks.swift; sourceTree = "<group>"; };
 		F3DED5D86965DF1E5981BF9E /* ScrollbackMaintenanceFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollbackMaintenanceFormatting.swift; sourceTree = "<group>"; };
@@ -945,6 +948,7 @@
 		4A29D0A4883A52D0464A3E29 /* AgentStatusNotificationRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStatusNotificationRoutingTests.swift; sourceTree = "<group>"; };
 		70ABFD467C8C46AF3BD28F61 /* BrokerThroughputStallBenchmarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrokerThroughputStallBenchmarkTests.swift; sourceTree = "<group>"; };
 		03249DC7F8DC5C38E42235AA /* ChannelDisplayLabelResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelDisplayLabelResolverTests.swift; sourceTree = "<group>"; };
+		4E5487707174D21A28C8F6BE /* ChannelOutputSearchModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelOutputSearchModelTests.swift; sourceTree = "<group>"; };
 		247F92267856CBB16FA4A84F /* ChannelRenderSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelRenderSnapshotTests.swift; sourceTree = "<group>"; };
 		2B7E139F5565648E4A7D8FF3 /* CrashReportScannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportScannerTests.swift; sourceTree = "<group>"; };
 		EF6C85F869108791916DA564 /* DisconnectedVsStaleBrokerTruthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisconnectedVsStaleBrokerTruthTests.swift; sourceTree = "<group>"; };
@@ -1197,6 +1201,7 @@
 				4A29D0A4883A52D0464A3E29 /* AgentStatusNotificationRoutingTests.swift */,
 				70ABFD467C8C46AF3BD28F61 /* BrokerThroughputStallBenchmarkTests.swift */,
 				03249DC7F8DC5C38E42235AA /* ChannelDisplayLabelResolverTests.swift */,
+				4E5487707174D21A28C8F6BE /* ChannelOutputSearchModelTests.swift */,
 				247F92267856CBB16FA4A84F /* ChannelRenderSnapshotTests.swift */,
 				2B7E139F5565648E4A7D8FF3 /* CrashReportScannerTests.swift */,
 				EF6C85F869108791916DA564 /* DisconnectedVsStaleBrokerTruthTests.swift */,
@@ -1396,6 +1401,7 @@
 				2824D8DD4CD94BF2F8DF3E76 /* SpriteAnimLayerRenderer.swift */,
 				BC4729FFED20676CC99E5E11 /* WampBundleLoader.swift */,
 				0D9474C1724B45D36D2DBF17 /* ChannelDisplayLabelResolver.swift */,
+				1EE0C263AAA510FD648DF622 /* ChannelOutputSearchModel.swift */,
 				88156BF1966077F719032FB0 /* GitBranchResolver.swift */,
 				132FCA55955C0C45C532705A /* PersistentFileOperationLocks.swift */,
 				F3DED5D86965DF1E5981BF9E /* ScrollbackMaintenanceFormatting.swift */,
@@ -2026,6 +2032,7 @@
 				755B7140F29E89CE153A79BE /* AgentStatusNotificationRoutingTests.swift in Sources */,
 				D79AECE1C3CAAF3601F721BE /* BrokerThroughputStallBenchmarkTests.swift in Sources */,
 				36D4678CF07E9A2AF824D94A /* ChannelDisplayLabelResolverTests.swift in Sources */,
+				651A035107657C544801D2D0 /* ChannelOutputSearchModelTests.swift in Sources */,
 				1D1AE0A55B6B3F5A951FE441 /* ChannelRenderSnapshotTests.swift in Sources */,
 				7BB4AE4C4C19984D2B762DC2 /* CrashReportScannerTests.swift in Sources */,
 				BA2DAD4D4FDEC2B39703E390 /* DisconnectedVsStaleBrokerTruthTests.swift in Sources */,
@@ -2284,6 +2291,7 @@
 				212D42D0CFEB7D851200CB46 /* ChannelRenderSnapshot.swift in Sources */,
 				DC82888279C622EDC781A57C /* ChannelTabIdentityIndicator.swift in Sources */,
 				1DE54674516183FF22C0E7B8 /* ChannelDisplayLabelResolver.swift in Sources */,
+				682AE80781FEA4967FF69E86 /* ChannelOutputSearchModel.swift in Sources */,
 				6BF13D4F945D574EFAEE28BC /* GitBranchResolver.swift in Sources */,
 				AA0F005132E21242A50154D7 /* PersistentFileOperationLocks.swift in Sources */,
 				F3D5BA98AE05C008E0A928BC /* ScrollbackMaintenanceFormatting.swift in Sources */,
