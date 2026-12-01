@@ -419,4 +419,20 @@ open class HoloscapeTerminalView: LocalProcessTerminalView, TerminalProcess {
         let lines = text.components(separatedBy: "\n")
         return Array(lines.suffix(count))
     }
+
+    /// Returns all retained normal-buffer text, independent of viewport scroll.
+    func retainedBufferText() -> String {
+        guard terminal.cols > 0, terminal.bufferLine(atRow: 0) != nil else {
+            return ""
+        }
+
+        var lastRow = 0
+        while terminal.bufferLine(atRow: lastRow + 1) != nil {
+            lastRow += 1
+        }
+        return terminal.getText(
+            start: Position(col: 0, row: 0),
+            end: Position(col: terminal.cols - 1, row: lastRow)
+        )
+    }
 }
