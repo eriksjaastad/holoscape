@@ -17,6 +17,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     TabBarViewDelegate, SidebarViewDelegate, SessionLauncherDelegate,
     InputBoxViewDelegate, ChannelControllerDelegate, NotificationChannelSwitchDelegate,
     SplitPaneManagerDelegate, ChromeRegionManagerDelegate, SkinEngineFileWatcherDelegate,
+    SearchBarDelegate,
     InputResizeHandleViewDelegate {
 
     enum UnifiedLauncherAction: Equatable {
@@ -73,8 +74,11 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     let sessionLauncher = SessionLauncherView(frame: .zero)
     let sidebarView = SidebarView(frame: .zero)
     let tabBar = TabBarView(frame: .zero)
+    let searchBar = SearchBarView(frame: .zero)
+    let channelOutputSearchController = ChannelOutputSearchController()
     var tabBarHeightConstraint: NSLayoutConstraint?
     var tabBarLeadingConstraint: NSLayoutConstraint?
+    var searchBarHeightConstraint: NSLayoutConstraint?
     var tabBarHostConstraints: [NSLayoutConstraint] = []
     var rightPaneContentLayoutConstraints: [NSLayoutConstraint] = []
     private var appContentHostConstraints: [NSLayoutConstraint] = []
@@ -199,6 +203,8 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     internal var sessionLauncherForTesting: SessionLauncherView { sessionLauncher }
     internal var sidebarViewForTesting: SidebarView { sidebarView }
     internal var tabBarForTesting: TabBarView { tabBar }
+    internal var searchBarForTesting: SearchBarView { searchBar }
+    internal var searchControllerForTesting: ChannelOutputSearchController { channelOutputSearchController }
     internal var inputResizeHandleForTesting: InputResizeHandleView { inputResizeHandle }
     internal var inputBoxForTesting: InputBoxView { inputBox }
     internal var inputContainerForTesting: NSScrollView { inputContainer }
@@ -327,6 +333,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
 
         super.init()
 
+        searchBar.searchDelegate = self
         composerModeControl.target = self
         composerModeControl.action = #selector(composerModeControlChanged(_:))
         inputRecoveryButton.target = self
@@ -562,6 +569,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         channelManager.channelDidActuallyRemove = { [weak self] channel in
             (channel.contentView as? HoloscapeTerminalView)?.onAlternateScreenChanged = nil
             self?.composerStates.removeState(for: channel.channelId)
+            self?.channelOutputSearchController.remove(channelID: channel.channelId)
         }
 
         // Add panes to split view.
@@ -654,6 +662,9 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         } else {
             tabBarLeadingConstraint?.constant = 80
         }
+        if activeIslandsDescriptor == nil {
+            installStandardTabBarInAppContentHost()
+        }
     }
 
     private func setupKeyboardShortcuts() {
@@ -706,6 +717,11 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
             readerModeItem.keyEquivalentModifierMask = [.command, .shift]
             readerModeItem.target = self
             viewMenu.addItem(readerModeItem)
+
+            let findItem = NSMenuItem(title: "Find", action: #selector(toggleSearch), keyEquivalent: "f")
+            findItem.keyEquivalentModifierMask = [.command]
+            findItem.target = self
+            viewMenu.addItem(findItem)
 
             viewMenu.addItem(NSMenuItem.separator())
 
@@ -772,8 +788,37 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
                 self?.recordActiveChannelInteraction()
             }
             guard event.type == .keyDown else { return event }
-            guard let self, event.modifierFlags.contains(.command) else { return event }
+            guard let self else { return event }
 
+            let searchKey: String
+            switch event.keyCode {
+            case 3: searchKey = "f"
+            case 5: searchKey = "g"
+            case 36, 76: searchKey = "return"
+            case 53: searchKey = "escape"
+            default: searchKey = event.charactersIgnoringModifiers ?? ""
+            }
+            switch self.channelOutputSearchController.handleKey(
+                key: searchKey,
+                modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            ) {
+            case .open:
+                self.presentSearch()
+                return nil
+            case .next:
+                self.searchBarDidRequestNext(self.searchBar)
+                return nil
+            case .previous:
+                self.searchBarDidRequestPrevious(self.searchBar)
+                return nil
+            case .close:
+                self.searchBarDidClose(self.searchBar)
+                return nil
+            case .ignored:
+                break
+            }
+
+            guard event.modifierFlags.contains(.command) else { return event }
             let hasShift = event.modifierFlags.contains(.shift)
 
             // Cmd+D → split horizontal, Cmd+Shift+D → split vertical
@@ -844,7 +889,75 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         )
     }
 
-    // MARK: - Internal sidebar (left nav)
+    @objc func toggleSearch() {
+        if channelOutputSearchController.isPresented {
+            searchBarDidClose(searchBar)
+        } else {
+            presentSearch()
+        }
+    }
+
+    func presentSearch() {
+        channelOutputSearchController.present()
+        searchBar.isHidden = false
+        searchBarHeightConstraint?.constant = 34
+        searchBar.setQuery(channelOutputSearchController.activeQuery)
+        refreshSearchBar()
+        searchBar.focus()
+    }
+
+    private func refreshSearchBar() {
+        guard let model = channelOutputSearchController.activeModel else {
+            searchBar.updateMatchInfo(total: 0, current: 0)
+            return
+        }
+        searchBar.updateMatchInfo(
+            total: model.matches.count,
+            current: model.currentIndex.map { $0 + 1 } ?? 0
+        )
+    }
+
+    private func registerSearchSource(for channel: any ChannelController) {
+        if let terminal = channel.contentView as? HoloscapeTerminalView {
+            channelOutputSearchController.register(channelID: channel.channelId, source: .terminal(terminal))
+            return
+        }
+        if let storage = textStorage(in: channel.contentView) {
+            channelOutputSearchController.register(channelID: channel.channelId, source: .textStorage(storage))
+        }
+    }
+
+    private func textStorage(in view: NSView) -> NSTextStorage? {
+        if let textView = view as? NSTextView { return textView.textStorage }
+        for child in view.subviews {
+            if let storage = textStorage(in: child) { return storage }
+        }
+        return nil
+    }
+
+    func searchBar(_ searchBar: SearchBarView, didChangeQuery query: String) {
+        _ = channelOutputSearchController.updateQuery(query)
+        refreshSearchBar()
+    }
+
+    func searchBarDidRequestNext(_ searchBar: SearchBarView) {
+        _ = channelOutputSearchController.next()
+        refreshSearchBar()
+    }
+
+    func searchBarDidRequestPrevious(_ searchBar: SearchBarView) {
+        _ = channelOutputSearchController.previous()
+        refreshSearchBar()
+    }
+
+    func searchBarDidClose(_ searchBar: SearchBarView) {
+        channelOutputSearchController.close()
+        searchBar.isHidden = true
+        searchBarHeightConstraint?.constant = 0
+        searchBar.clear()
+        window.makeFirstResponder(inputBox)
+    }
+
 
     // Skin, surface, shape, vessel, and island layout methods live in
     // MainWindowController+SkinLayout.swift.
@@ -1147,6 +1260,8 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
             (previousChannel?.contentView as? HoloscapeTerminalView)?.onAlternateScreenChanged = nil
         }
         activeChannelId = id
+        registerSearchSource(for: channel)
+        channelOutputSearchController.activate(channelID: id)
         channel.recordUserInteraction(at: Date())
         channel.hasUnread = false
         apiServer?.clearNotification(for: id)
@@ -1161,6 +1276,10 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         inputBox.replaceComposerText(state.draft)
         inputBox.exitHistoryNavigation()
         inputBox.setPlaceholderChannelName(channel.displayLabel)
+        if channelOutputSearchController.isPresented {
+            searchBar.setQuery(channelOutputSearchController.activeQuery)
+            refreshSearchBar()
+        }
         bindAlternateScreenObservation(for: channel)
         applyComposerPresentation(for: channel)
         scheduleSaveState()

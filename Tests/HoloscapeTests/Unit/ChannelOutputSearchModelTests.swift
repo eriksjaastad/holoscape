@@ -86,4 +86,54 @@ final class ChannelOutputSearchModelTests: XCTestCase {
         XCTAssertEqual(model.matches.count, 3)
         XCTAssertTrue(model.snapshot.contains("latest needle"))
     }
+
+    func testSearchControllerRoutesShortcutFamily() {
+        let controller = ChannelOutputSearchController()
+
+        XCTAssertEqual(controller.handleKey(key: "f", modifiers: [.command]), .open)
+        XCTAssertTrue(controller.isPresented)
+        XCTAssertEqual(controller.handleKey(key: "return"), .next)
+        XCTAssertEqual(controller.handleKey(key: "g", modifiers: [.command]), .next)
+        XCTAssertEqual(controller.handleKey(key: "g", modifiers: [.command, .shift]), .previous)
+        XCTAssertEqual(controller.handleKey(key: "escape"), .close)
+        XCTAssertFalse(controller.isPresented)
+    }
+
+    func testSearchControllerKeepsQueryPerChannel() {
+        let firstID = UUID()
+        let secondID = UUID()
+        let controller = ChannelOutputSearchController()
+        controller.register(
+            channelID: firstID,
+            source: .textStorage(NSTextStorage(string: "first needle"))
+        )
+        controller.register(
+            channelID: secondID,
+            source: .textStorage(NSTextStorage(string: "second needle"))
+        )
+
+        controller.activate(channelID: firstID)
+        controller.updateQuery("first")
+        controller.activate(channelID: secondID)
+        controller.updateQuery("second")
+
+        XCTAssertEqual(controller.activeQuery, "second")
+        controller.activate(channelID: firstID)
+        XCTAssertEqual(controller.activeQuery, "first")
+        XCTAssertEqual(controller.activeModel?.matches.map(\.text), ["first"])
+    }
+
+    func testSearchControllerRefreshesOutputBeforeNavigation() {
+        let channelID = UUID()
+        let storage = NSTextStorage(string: "needle")
+        let controller = ChannelOutputSearchController()
+        controller.register(channelID: channelID, source: .textStorage(storage))
+        controller.activate(channelID: channelID)
+        controller.updateQuery("needle")
+
+        storage.append(NSAttributedString(string: " needle"))
+
+        XCTAssertEqual(controller.next()?.range.location, 7)
+        XCTAssertEqual(controller.activeModel?.matches.count, 2)
+    }
 }
