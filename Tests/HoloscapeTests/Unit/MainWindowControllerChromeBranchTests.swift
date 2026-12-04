@@ -207,6 +207,8 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
 
     func testSearchShortcutsAreScopedToTheMainWindow() throws {
         let controller = try makeController()
+        XCTAssertEqual(controller.makeFindMenuItemForTesting().keyEquivalent, "",
+                       "The menu item must not bypass window-scoped shortcut routing")
         let secondaryWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
             styleMask: [.titled],
@@ -1000,7 +1002,13 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         let tabsIsland = try XCTUnwrap(controller.tabsIslandViewForTesting)
         XCTAssertTrue(controller.sidebarViewForTesting.isDescendant(of: channelsIsland.contentView))
         XCTAssertTrue(controller.splitPaneManagerForTesting.isDescendant(of: screenIsland.contentView))
-        XCTAssertTrue(controller.searchBarForTesting.isDescendant(of: screenIsland.contentView))
+        XCTAssertTrue(controller.searchBarForTesting.isDescendant(of: tabsIsland.contentView))
+        XCTAssertTrue(tabsIsland.contentView.constraints.contains { constraint in
+            constraint.firstItem as? SearchBarView === controller.searchBarForTesting
+                && constraint.firstAttribute == .top
+                && constraint.secondItem as? TabBarView === controller.tabBarForTesting
+                && constraint.secondAttribute == .bottom
+        }, "Tabs-island search must be constrained directly below the visible tab bar")
         XCTAssertTrue(controller.inputBoxForTesting.isDescendant(of: composerIsland.contentView))
         XCTAssertNotNil(channelsIsland.backdropBlurViewForTesting?.maskImage)
         XCTAssertNotNil(screenIsland.maskLayerForTesting?.path)

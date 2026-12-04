@@ -32,9 +32,11 @@ enum ChannelOutputSearchSource {
             }
             let options = SearchOptions(caseSensitive: !caseInsensitive)
             switch direction {
-            case .first:
+            case .position(let index):
                 terminal.clearSearch()
-                _ = terminal.findNext(query, options: options)
+                for _ in 0...index {
+                    _ = terminal.findNext(query, options: options)
+                }
             case .next:
                 _ = terminal.findNext(query, options: options)
             case .previous:
@@ -66,7 +68,7 @@ enum ChannelOutputSearchSource {
 }
 
 enum ChannelOutputSearchNavigation {
-    case first
+    case position(Int)
     case next
     case previous
 }
@@ -123,13 +125,17 @@ final class ChannelOutputSearchModel {
         }
     }
 
-    func revealFirstMatch() {
+    func revealCurrentMatch() {
         source.reveal(
             match: currentMatch,
             query: query,
             caseInsensitive: caseInsensitive,
-            direction: .first
+            direction: .position(currentIndex ?? 0)
         )
+    }
+
+    func clearVisibleSearch() {
+        source.clearVisibleSearch()
     }
 
     @discardableResult

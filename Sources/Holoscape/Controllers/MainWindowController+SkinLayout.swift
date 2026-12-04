@@ -721,7 +721,6 @@ extension MainWindowController {
         tabBar.removeFromSuperview()
         searchBar.removeFromSuperview()
         let screenContent = screen.contentView
-        screenContent.addSubview(searchBar)
         searchBar.translatesAutoresizingMaskIntoConstraints = false
         searchBar.isHidden = !channelOutputSearchController.isPresented
         let searchHeight = searchBarHeightConstraint ?? searchBar.heightAnchor.constraint(equalToConstant: 0)
@@ -731,19 +730,23 @@ extension MainWindowController {
         if let tabs {
             tabBarHeightConstraint?.isActive = false
             tabs.contentView.addSubview(tabBar)
+            tabs.contentView.addSubview(searchBar)
+            let tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 32)
+            self.tabBarHeightConstraint = tabBarHeight
             activated.append(contentsOf: [
                 tabBar.topAnchor.constraint(equalTo: tabs.contentView.topAnchor),
                 tabBar.leadingAnchor.constraint(equalTo: tabs.contentView.leadingAnchor),
                 tabBar.trailingAnchor.constraint(equalTo: tabs.contentView.trailingAnchor),
-                tabBar.bottomAnchor.constraint(equalTo: tabs.contentView.bottomAnchor),
-                searchBar.topAnchor.constraint(equalTo: screenContent.topAnchor),
-                searchBar.leadingAnchor.constraint(equalTo: screenContent.leadingAnchor),
-                searchBar.trailingAnchor.constraint(equalTo: screenContent.trailingAnchor),
+                tabBarHeight,
+                searchBar.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+                searchBar.leadingAnchor.constraint(equalTo: tabs.contentView.leadingAnchor),
+                searchBar.trailingAnchor.constraint(equalTo: tabs.contentView.trailingAnchor),
                 searchHeight,
             ])
-            screenContentTop = searchBar.bottomAnchor
+            screenContentTop = screenContent.topAnchor
         } else {
             screenContent.addSubview(tabBar)
+            screenContent.addSubview(searchBar)
             let leading = tabBar.leadingAnchor.constraint(equalTo: screenContent.leadingAnchor, constant: 0)
             self.tabBarLeadingConstraint = leading
             let tabBarHeight = tabBarHeightConstraint ?? tabBar.heightAnchor.constraint(equalToConstant: 32)

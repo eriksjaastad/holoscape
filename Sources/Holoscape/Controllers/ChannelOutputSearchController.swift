@@ -41,10 +41,13 @@ final class ChannelOutputSearchController {
     }
 
     func activate(channelID: UUID) {
+        if activeChannelID != channelID {
+            activeModel?.clearVisibleSearch()
+        }
         activeChannelID = channelID
         if isPresented, !activeQuery.isEmpty {
             activeModel?.refresh()
-            activeModel?.revealFirstMatch()
+            activeModel?.revealCurrentMatch()
         }
     }
 
@@ -52,7 +55,7 @@ final class ChannelOutputSearchController {
         isPresented = true
         if !activeQuery.isEmpty {
             activeModel?.refresh()
-            activeModel?.revealFirstMatch()
+            activeModel?.revealCurrentMatch()
         }
     }
 
@@ -66,7 +69,7 @@ final class ChannelOutputSearchController {
     @discardableResult
     func updateQuery(_ query: String) -> ChannelOutputSearchModel? {
         activeModel?.update(query: query, caseInsensitive: true)
-        activeModel?.revealFirstMatch()
+        activeModel?.revealCurrentMatch()
         return activeModel
     }
 

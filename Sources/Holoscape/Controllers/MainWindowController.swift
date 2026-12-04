@@ -166,6 +166,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     private weak var densityFullMenuItem: NSMenuItem?
     private weak var densityMinimalMenuItem: NSMenuItem?
     private weak var densityOffMenuItem: NSMenuItem?
+
     nonisolated(unsafe) private var elapsedTimeTimer: Timer?
     private var notificationService: NotificationService?
     let historyBuffer = HistoryBuffer()
@@ -205,6 +206,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     internal var tabBarForTesting: TabBarView { tabBar }
     internal var searchBarForTesting: SearchBarView { searchBar }
     internal var searchControllerForTesting: ChannelOutputSearchController { channelOutputSearchController }
+    internal func makeFindMenuItemForTesting() -> NSMenuItem { makeFindMenuItem() }
     internal func shouldRouteSearchShortcut(eventWindow: NSWindow?) -> Bool {
         eventWindow === window
     }
@@ -721,10 +723,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
             readerModeItem.target = self
             viewMenu.addItem(readerModeItem)
 
-            let findItem = NSMenuItem(title: "Find", action: #selector(toggleSearch), keyEquivalent: "f")
-            findItem.keyEquivalentModifierMask = [.command]
-            findItem.target = self
-            viewMenu.addItem(findItem)
+            viewMenu.addItem(makeFindMenuItem())
 
             viewMenu.addItem(NSMenuItem.separator())
 
@@ -891,6 +890,12 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
             parentWindow: window,
             animationEngine: animationEngine
         )
+    }
+
+    private func makeFindMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Find", action: #selector(toggleSearch), keyEquivalent: "")
+        item.target = self
+        return item
     }
 
     @objc func toggleSearch() {

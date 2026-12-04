@@ -123,6 +123,37 @@ final class ChannelOutputSearchModelTests: XCTestCase {
         XCTAssertEqual(controller.activeModel?.matches.map(\.text), ["first"])
     }
 
+    func testControllerClearsInactiveTerminalHighlightAndRestoresItsSavedMatch() {
+        let controller = ChannelOutputSearchController()
+        let firstChannel = UUID()
+        let secondChannel = UUID()
+        let firstTerminal = HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        let secondTerminal = HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        firstTerminal.feed(text: "cat dog cat\r\n")
+        secondTerminal.feed(text: "cat\r\n")
+
+        controller.register(channelID: firstChannel, source: .terminal(firstTerminal))
+        controller.register(channelID: secondChannel, source: .terminal(secondTerminal))
+        controller.activate(channelID: firstChannel)
+        controller.present()
+        controller.updateQuery("cat")
+        _ = controller.next()
+        XCTAssertTrue(firstTerminal.selection.active)
+        XCTAssertEqual(firstTerminal.selection.start.col, 8)
+
+        controller.activate(channelID: secondChannel)
+        XCTAssertFalse(firstTerminal.selection.active)
+        controller.updateQuery("cat")
+        XCTAssertTrue(secondTerminal.selection.active)
+        XCTAssertEqual(secondTerminal.selection.start.col, 0)
+
+        controller.activate(channelID: firstChannel)
+        XCTAssertEqual(controller.activeModel?.currentIndex, 1)
+        XCTAssertTrue(firstTerminal.selection.active)
+        XCTAssertEqual(firstTerminal.selection.start.col, 8)
+        XCTAssertFalse(secondTerminal.selection.active)
+    }
+
     func testSearchControllerRefreshesOutputBeforeNavigation() {
         let channelID = UUID()
         let storage = NSTextStorage(string: "needle")
