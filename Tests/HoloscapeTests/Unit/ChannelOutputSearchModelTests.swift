@@ -136,4 +136,45 @@ final class ChannelOutputSearchModelTests: XCTestCase {
         XCTAssertEqual(controller.next()?.range.location, 7)
         XCTAssertEqual(controller.activeModel?.matches.count, 2)
     }
+
+    func testControllerNavigationSelectsVisibleTextMatches() throws {
+        let channelID = UUID()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        textView.string = "cat dog cat"
+        let controller = ChannelOutputSearchController()
+        controller.register(channelID: channelID, source: .textView(textView))
+        controller.activate(channelID: channelID)
+        controller.present()
+
+        controller.updateQuery("cat")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+
+        XCTAssertEqual(controller.next()?.range, NSRange(location: 8, length: 3))
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 8, length: 3))
+
+        XCTAssertEqual(controller.previous()?.range, NSRange(location: 0, length: 3))
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+    }
+
+    func testInactiveControllerDoesNotSnapshotAndCloseReleasesTransientOutput() {
+        let channelID = UUID()
+        let storage = NSTextStorage(string: String(repeating: "private output ", count: 1_000))
+        let controller = ChannelOutputSearchController()
+        controller.register(channelID: channelID, source: .textStorage(storage))
+
+        controller.activate(channelID: channelID)
+        XCTAssertTrue(controller.activeModel?.snapshot.isEmpty == true)
+
+        controller.present()
+        XCTAssertTrue(controller.activeModel?.snapshot.isEmpty == true)
+        controller.updateQuery("private")
+        XCTAssertFalse(controller.activeModel?.snapshot.isEmpty == true)
+        XCTAssertFalse(controller.activeModel?.matches.isEmpty == true)
+
+        controller.close()
+        XCTAssertEqual(controller.activeQuery, "private")
+        XCTAssertTrue(controller.activeModel?.snapshot.isEmpty == true)
+        XCTAssertTrue(controller.activeModel?.matches.isEmpty == true)
+        XCTAssertNil(controller.activeModel?.currentIndex)
+    }
 }

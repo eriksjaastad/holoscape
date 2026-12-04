@@ -205,6 +205,22 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
                        "Leaving chrome must keep the same app layout tree attached to the titled host")
     }
 
+    func testSearchShortcutsAreScopedToTheMainWindow() throws {
+        let controller = try makeController()
+        let secondaryWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        secondaryWindow.isReleasedWhenClosed = false
+        addTeardownBlock { secondaryWindow.close() }
+
+        XCTAssertTrue(controller.shouldRouteSearchShortcut(eventWindow: controller.window))
+        XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: secondaryWindow))
+        XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: nil))
+    }
+
     // MARK: - Install helpers
 
     func testInstallChromeHostViewAddsSubviewAndPinsFrame() {

@@ -205,6 +205,9 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     internal var tabBarForTesting: TabBarView { tabBar }
     internal var searchBarForTesting: SearchBarView { searchBar }
     internal var searchControllerForTesting: ChannelOutputSearchController { channelOutputSearchController }
+    internal func shouldRouteSearchShortcut(eventWindow: NSWindow?) -> Bool {
+        eventWindow === window
+    }
     internal var inputResizeHandleForTesting: InputResizeHandleView { inputResizeHandle }
     internal var inputBoxForTesting: InputBoxView { inputBox }
     internal var inputContainerForTesting: NSScrollView { inputContainer }
@@ -789,6 +792,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
             }
             guard event.type == .keyDown else { return event }
             guard let self else { return event }
+            guard self.shouldRouteSearchShortcut(eventWindow: event.window) else { return event }
 
             let searchKey: String
             switch event.keyCode {
@@ -922,15 +926,15 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
             channelOutputSearchController.register(channelID: channel.channelId, source: .terminal(terminal))
             return
         }
-        if let storage = textStorage(in: channel.contentView) {
-            channelOutputSearchController.register(channelID: channel.channelId, source: .textStorage(storage))
+        if let textView = textView(in: channel.contentView) {
+            channelOutputSearchController.register(channelID: channel.channelId, source: .textView(textView))
         }
     }
 
-    private func textStorage(in view: NSView) -> NSTextStorage? {
-        if let textView = view as? NSTextView { return textView.textStorage }
+    private func textView(in view: NSView) -> NSTextView? {
+        if let textView = view as? NSTextView { return textView }
         for child in view.subviews {
-            if let storage = textStorage(in: child) { return storage }
+            if let textView = textView(in: child) { return textView }
         }
         return nil
     }

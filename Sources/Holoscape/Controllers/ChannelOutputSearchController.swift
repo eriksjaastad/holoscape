@@ -42,33 +42,42 @@ final class ChannelOutputSearchController {
 
     func activate(channelID: UUID) {
         activeChannelID = channelID
-        activeModel?.refresh()
+        if isPresented, !activeQuery.isEmpty {
+            activeModel?.refresh()
+            activeModel?.revealFirstMatch()
+        }
     }
 
     func present() {
         isPresented = true
+        if !activeQuery.isEmpty {
+            activeModel?.refresh()
+            activeModel?.revealFirstMatch()
+        }
     }
 
     func close() {
         isPresented = false
+        for model in models.values {
+            model.discardTransientState(clearVisibleSearch: true)
+        }
     }
 
     @discardableResult
     func updateQuery(_ query: String) -> ChannelOutputSearchModel? {
         activeModel?.update(query: query, caseInsensitive: true)
+        activeModel?.revealFirstMatch()
         return activeModel
     }
 
     @discardableResult
     func next() -> ChannelOutputSearchMatch? {
-        activeModel?.refresh()
-        return activeModel?.next()
+        activeModel?.advanceAndReveal()
     }
 
     @discardableResult
     func previous() -> ChannelOutputSearchMatch? {
-        activeModel?.refresh()
-        return activeModel?.previous()
+        activeModel?.retreatAndReveal()
     }
 
     /// Handles the search shortcut family without depending on an AppKit window.
