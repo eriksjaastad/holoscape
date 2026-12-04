@@ -1,9 +1,11 @@
 import AppKit
+import SwiftTerm
 
 @MainActor
 enum ChannelOutputSearchSource {
     case terminal(HoloscapeTerminalView)
     case textStorage(NSTextStorage)
+    case textView(NSTextView)
 
     func snapshot() -> String {
         switch self {
@@ -11,8 +13,64 @@ enum ChannelOutputSearchSource {
             return terminal.retainedBufferText()
         case .textStorage(let storage):
             return storage.string
+        case .textView(let textView):
+            return textView.string
         }
     }
+
+    func reveal(
+        match: ChannelOutputSearchMatch?,
+        query: String,
+        caseInsensitive: Bool,
+        direction: ChannelOutputSearchNavigation
+    ) {
+        switch self {
+        case .terminal(let terminal):
+            guard match != nil, !query.isEmpty else {
+                terminal.clearSearch()
+                return
+            }
+            let options = SearchOptions(caseSensitive: !caseInsensitive)
+            switch direction {
+            case .position(let index):
+                terminal.clearSearch()
+                for _ in 0...index {
+                    _ = terminal.findNext(query, options: options)
+                }
+            case .next:
+                _ = terminal.findNext(query, options: options)
+            case .previous:
+                _ = terminal.findPrevious(query, options: options)
+            }
+        case .textStorage:
+            return
+        case .textView(let textView):
+            guard let match else {
+                clearVisibleSearch()
+                return
+            }
+            textView.setSelectedRange(match.range)
+            textView.scrollRangeToVisible(match.range)
+            textView.showFindIndicator(for: match.range)
+        }
+    }
+
+    func clearVisibleSearch() {
+        switch self {
+        case .terminal(let terminal):
+            terminal.clearSearch()
+        case .textStorage:
+            return
+        case .textView(let textView):
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+        }
+    }
+}
+
+enum ChannelOutputSearchNavigation {
+    case position(Int)
+    case next
+    case previous
 }
 
 struct ChannelOutputSearchMatch: Equatable {
@@ -65,6 +123,54 @@ final class ChannelOutputSearchModel {
         } else {
             currentIndex = matches.isEmpty ? nil : 0
         }
+    }
+
+    func revealCurrentMatch() {
+        source.reveal(
+            match: currentMatch,
+            query: query,
+            caseInsensitive: caseInsensitive,
+            direction: .position(currentIndex ?? 0)
+        )
+    }
+
+    func clearVisibleSearch() {
+        source.clearVisibleSearch()
+    }
+
+    @discardableResult
+    func advanceAndReveal() -> ChannelOutputSearchMatch? {
+        refresh()
+        let match = next()
+        source.reveal(
+            match: match,
+            query: query,
+            caseInsensitive: caseInsensitive,
+            direction: .next
+        )
+        return match
+    }
+
+    @discardableResult
+    func retreatAndReveal() -> ChannelOutputSearchMatch? {
+        refresh()
+        let match = previous()
+        source.reveal(
+            match: match,
+            query: query,
+            caseInsensitive: caseInsensitive,
+            direction: .previous
+        )
+        return match
+    }
+
+    func discardTransientState(clearVisibleSearch: Bool) {
+        if clearVisibleSearch {
+            source.clearVisibleSearch()
+        }
+        snapshot = ""
+        matches = []
+        currentIndex = nil
     }
 
     @discardableResult

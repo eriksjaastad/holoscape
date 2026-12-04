@@ -86,4 +86,126 @@ final class ChannelOutputSearchModelTests: XCTestCase {
         XCTAssertEqual(model.matches.count, 3)
         XCTAssertTrue(model.snapshot.contains("latest needle"))
     }
+
+    func testSearchControllerRoutesShortcutFamily() {
+        let controller = ChannelOutputSearchController()
+
+        XCTAssertEqual(controller.handleKey(key: "f", modifiers: [.command]), .open)
+        XCTAssertTrue(controller.isPresented)
+        XCTAssertEqual(controller.handleKey(key: "return"), .next)
+        XCTAssertEqual(controller.handleKey(key: "g", modifiers: [.command]), .next)
+        XCTAssertEqual(controller.handleKey(key: "g", modifiers: [.command, .shift]), .previous)
+        XCTAssertEqual(controller.handleKey(key: "escape"), .close)
+        XCTAssertFalse(controller.isPresented)
+    }
+
+    func testSearchControllerKeepsQueryPerChannel() {
+        let firstID = UUID()
+        let secondID = UUID()
+        let controller = ChannelOutputSearchController()
+        controller.register(
+            channelID: firstID,
+            source: .textStorage(NSTextStorage(string: "first needle"))
+        )
+        controller.register(
+            channelID: secondID,
+            source: .textStorage(NSTextStorage(string: "second needle"))
+        )
+
+        controller.activate(channelID: firstID)
+        controller.updateQuery("first")
+        controller.activate(channelID: secondID)
+        controller.updateQuery("second")
+
+        XCTAssertEqual(controller.activeQuery, "second")
+        controller.activate(channelID: firstID)
+        XCTAssertEqual(controller.activeQuery, "first")
+        XCTAssertEqual(controller.activeModel?.matches.map(\.text), ["first"])
+    }
+
+    func testControllerClearsInactiveTerminalHighlightAndRestoresItsSavedMatch() {
+        let controller = ChannelOutputSearchController()
+        let firstChannel = UUID()
+        let secondChannel = UUID()
+        let firstTerminal = HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        let secondTerminal = HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        firstTerminal.feed(text: "cat dog cat\r\n")
+        secondTerminal.feed(text: "cat\r\n")
+
+        controller.register(channelID: firstChannel, source: .terminal(firstTerminal))
+        controller.register(channelID: secondChannel, source: .terminal(secondTerminal))
+        controller.activate(channelID: firstChannel)
+        controller.present()
+        controller.updateQuery("cat")
+        _ = controller.next()
+        XCTAssertTrue(firstTerminal.selection.active)
+        XCTAssertEqual(firstTerminal.selection.start.col, 8)
+
+        controller.activate(channelID: secondChannel)
+        XCTAssertFalse(firstTerminal.selection.active)
+        controller.updateQuery("cat")
+        XCTAssertTrue(secondTerminal.selection.active)
+        XCTAssertEqual(secondTerminal.selection.start.col, 0)
+
+        controller.activate(channelID: firstChannel)
+        XCTAssertEqual(controller.activeModel?.currentIndex, 1)
+        XCTAssertTrue(firstTerminal.selection.active)
+        XCTAssertEqual(firstTerminal.selection.start.col, 8)
+        XCTAssertFalse(secondTerminal.selection.active)
+    }
+
+    func testSearchControllerRefreshesOutputBeforeNavigation() {
+        let channelID = UUID()
+        let storage = NSTextStorage(string: "needle")
+        let controller = ChannelOutputSearchController()
+        controller.register(channelID: channelID, source: .textStorage(storage))
+        controller.activate(channelID: channelID)
+        controller.updateQuery("needle")
+
+        storage.append(NSAttributedString(string: " needle"))
+
+        XCTAssertEqual(controller.next()?.range.location, 7)
+        XCTAssertEqual(controller.activeModel?.matches.count, 2)
+    }
+
+    func testControllerNavigationSelectsVisibleTextMatches() throws {
+        let channelID = UUID()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        textView.string = "cat dog cat"
+        let controller = ChannelOutputSearchController()
+        controller.register(channelID: channelID, source: .textView(textView))
+        controller.activate(channelID: channelID)
+        controller.present()
+
+        controller.updateQuery("cat")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+
+        XCTAssertEqual(controller.next()?.range, NSRange(location: 8, length: 3))
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 8, length: 3))
+
+        XCTAssertEqual(controller.previous()?.range, NSRange(location: 0, length: 3))
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+    }
+
+    func testInactiveControllerDoesNotSnapshotAndCloseReleasesTransientOutput() {
+        let channelID = UUID()
+        let storage = NSTextStorage(string: String(repeating: "private output ", count: 1_000))
+        let controller = ChannelOutputSearchController()
+        controller.register(channelID: channelID, source: .textStorage(storage))
+
+        controller.activate(channelID: channelID)
+        XCTAssertTrue(controller.activeModel?.snapshot.isEmpty == true)
+
+        controller.present()
+        XCTAssertTrue(controller.activeModel?.snapshot.isEmpty == true)
+        controller.updateQuery("private")
+        XCTAssertFalse(controller.activeModel?.snapshot.isEmpty == true)
+        XCTAssertFalse(controller.activeModel?.matches.isEmpty == true)
+
+        controller.close()
+        XCTAssertEqual(controller.activeQuery, "private")
+        XCTAssertTrue(controller.activeModel?.snapshot.isEmpty == true)
+        XCTAssertTrue(controller.activeModel?.matches.isEmpty == true)
+        XCTAssertNil(controller.activeModel?.currentIndex)
+    }
 }

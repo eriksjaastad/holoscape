@@ -94,8 +94,8 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
                       "Persisted v4 launch must mount app content inside InteriorView on first render")
         XCTAssertEqual(hostAttachmentConstraints(for: controller.appContentHost, in: interior).count, 4,
                        "Stable host must be edge-pinned inside InteriorView")
-        XCTAssertTrue(controller.appContentBodyTopConstraint?.secondItem === interior.safeAreaLayoutGuide,
-                      "Chrome mode body guide should track the InteriorView safe area")
+        XCTAssertTrue(controller.appContentBodyTopConstraint?.secondItem === controller.searchBarForTesting,
+                      "Chrome mode body guide should start below the channel search bar")
         XCTAssertTrue(controller.appContentHost.subviews.contains(where: { $0 is TabBarView }))
         XCTAssertTrue(controller.appContentHost.subviews.contains(where: { $0 is NSSplitView }))
         XCTAssertTrue(controller.window.styleMask.contains(.closable),
@@ -181,10 +181,11 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
 
         let initialRoot = try XCTUnwrap(controller.window.contentView)
         XCTAssertTrue(controller.appContentHost.superview === initialRoot)
-        XCTAssertEqual(controller.appContentHost.subviews.count, 6,
+        XCTAssertEqual(controller.appContentHost.subviews.count, 7,
                        "Stable host should own the full app layout tree in titled mode")
-        XCTAssertTrue(controller.appContentBodyTopConstraint?.secondItem === initialRoot.safeAreaLayoutGuide,
-                      "Titled mode body guide should track the content view safe area below the titlebar")
+        XCTAssertTrue(controller.searchBarForTesting.superview === controller.appContentHost)
+        XCTAssertTrue(controller.appContentBodyTopConstraint?.secondItem === controller.searchBarForTesting,
+                      "Titled mode body guide should start below the channel search bar")
 
         controller.reloadSkin(named: "HoloscapeClassic-live")
         drainMainQueue()
@@ -192,7 +193,7 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
 
         let interior = try XCTUnwrap(controller.currentChromeInteriorView)
         XCTAssertTrue(controller.appContentHost.superview === interior)
-        XCTAssertEqual(controller.appContentHost.subviews.count, 6,
+        XCTAssertEqual(controller.appContentHost.subviews.count, 7,
                        "Chrome reconstruction must move the stable host without rebuilding its children")
 
         controller.reloadSkin(named: "Default")
@@ -200,8 +201,26 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
 
         let restoredRoot = try XCTUnwrap(controller.window.contentView)
         XCTAssertTrue(controller.appContentHost.superview === restoredRoot)
-        XCTAssertEqual(controller.appContentHost.subviews.count, 6,
+        XCTAssertEqual(controller.appContentHost.subviews.count, 7,
                        "Leaving chrome must keep the same app layout tree attached to the titled host")
+    }
+
+    func testSearchShortcutsAreScopedToTheMainWindow() throws {
+        let controller = try makeController()
+        XCTAssertEqual(controller.makeFindMenuItemForTesting().keyEquivalent, "",
+                       "The menu item must not bypass window-scoped shortcut routing")
+        let secondaryWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        secondaryWindow.isReleasedWhenClosed = false
+        addTeardownBlock { secondaryWindow.close() }
+
+        XCTAssertTrue(controller.shouldRouteSearchShortcut(eventWindow: controller.window))
+        XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: secondaryWindow))
+        XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: nil))
     }
 
     // MARK: - Install helpers
@@ -890,7 +909,7 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
             }
             if let expectedSeamWidth = spec.expectedSeamWidth {
                 XCTAssertEqual(controller.vesselSeamViewForTesting.frame.width, expectedSeamWidth, accuracy: 0.5)
-                XCTAssertEqual(controller.appContentHost.subviews.count, 6)
+                XCTAssertEqual(controller.appContentHost.subviews.count, 7)
             } else {
                 XCTAssertNil(controller.vesselSeamViewForTesting.superview)
                 XCTAssertNotNil(controller.channelsIslandViewForTesting)
@@ -932,7 +951,7 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertTrue(defaultRoot.chromeDragRegions.isEmpty)
         XCTAssertTrue(defaultRoot.chromeDragExclusionRegions.isEmpty)
         XCTAssertTrue(controller.appContentHost.superview === defaultRoot)
-        XCTAssertEqual(controller.appContentHost.subviews.count, 6)
+        XCTAssertEqual(controller.appContentHost.subviews.count, 7)
         XCTAssertNil(controller.vesselSeamViewForTesting.superview)
         XCTAssertNil(controller.channelsIslandViewForTesting)
         XCTAssertNil(controller.screenIslandViewForTesting)
@@ -983,6 +1002,13 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         let tabsIsland = try XCTUnwrap(controller.tabsIslandViewForTesting)
         XCTAssertTrue(controller.sidebarViewForTesting.isDescendant(of: channelsIsland.contentView))
         XCTAssertTrue(controller.splitPaneManagerForTesting.isDescendant(of: screenIsland.contentView))
+        XCTAssertTrue(controller.searchBarForTesting.isDescendant(of: tabsIsland.contentView))
+        XCTAssertTrue(tabsIsland.contentView.constraints.contains { constraint in
+            constraint.firstItem as? SearchBarView === controller.searchBarForTesting
+                && constraint.firstAttribute == .top
+                && constraint.secondItem as? TabBarView === controller.tabBarForTesting
+                && constraint.secondAttribute == .bottom
+        }, "Tabs-island search must be constrained directly below the visible tab bar")
         XCTAssertTrue(controller.inputBoxForTesting.isDescendant(of: composerIsland.contentView))
         XCTAssertNotNil(channelsIsland.backdropBlurViewForTesting?.maskImage)
         XCTAssertNotNil(screenIsland.maskLayerForTesting?.path)
