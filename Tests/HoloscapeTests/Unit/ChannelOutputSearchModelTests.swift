@@ -209,11 +209,14 @@ final class ChannelOutputSearchModelTests: XCTestCase {
 
         XCTAssertTrue(terminal.selection.active)
         XCTAssertEqual(terminal.selection.start, Position(col: 6, row: 0))
+        XCTAssertEqual(terminal.selection.end, Position(col: 12, row: 0))
         XCTAssertEqual(terminal.terminal.buffer.yDisp, 0)
 
         XCTAssertEqual(controller.next()?.text, "needle")
         XCTAssertTrue(terminal.selection.active)
         XCTAssertEqual(terminal.selection.start.col, 5)
+        XCTAssertEqual(terminal.selection.end.col, 11)
+        XCTAssertEqual(terminal.selection.end.row, terminal.selection.start.row)
         XCTAssertGreaterThan(terminal.selection.start.row, 0)
         XCTAssertGreaterThan(terminal.terminal.buffer.yDisp, 0)
         XCTAssertEqual(terminal.terminal.buffer.yDisp, bottomOffset)
@@ -259,6 +262,38 @@ final class ChannelOutputSearchModelTests: XCTestCase {
             in: textView.textContainer!
         )
         XCTAssertTrue(scrollView.documentVisibleRect.intersects(matchRect))
+    }
+
+    func testClosingSearchClearsTerminalAndTextHighlights() {
+        let terminal = HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        terminal.feed(text: "cat")
+        let terminalController = ChannelOutputSearchController()
+        let terminalChannel = UUID()
+        terminalController.register(channelID: terminalChannel, source: .terminal(terminal))
+        terminalController.activate(channelID: terminalChannel)
+        terminalController.present()
+        terminalController.updateQuery("cat")
+        XCTAssertTrue(terminal.selection.active)
+
+        terminalController.close()
+
+        XCTAssertFalse(terminalController.isPresented)
+        XCTAssertFalse(terminal.selection.active)
+
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        textView.string = "cat"
+        let textController = ChannelOutputSearchController()
+        let textChannel = UUID()
+        textController.register(channelID: textChannel, source: .textView(textView))
+        textController.activate(channelID: textChannel)
+        textController.present()
+        textController.updateQuery("cat")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+
+        textController.close()
+
+        XCTAssertFalse(textController.isPresented)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
     }
 
     func testInactiveControllerDoesNotSnapshotAndCloseReleasesTransientOutput() {

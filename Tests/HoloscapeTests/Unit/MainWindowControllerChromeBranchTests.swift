@@ -223,6 +223,24 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: nil))
     }
 
+    func testSearchBarCloseRouteClearsVisibleMatch() throws {
+        let controller = try makeController()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        textView.string = "cat"
+        let channelID = UUID()
+        controller.searchControllerForTesting.register(channelID: channelID, source: .textView(textView))
+        controller.searchControllerForTesting.activate(channelID: channelID)
+        controller.presentSearch()
+        controller.searchBar(controller.searchBarForTesting, didChangeQuery: "cat")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+
+        controller.searchBarDidClose(controller.searchBarForTesting)
+
+        XCTAssertFalse(controller.searchControllerForTesting.isPresented)
+        XCTAssertTrue(controller.searchBarForTesting.isHidden)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
+    }
+
     // MARK: - Install helpers
 
     func testInstallChromeHostViewAddsSubviewAndPinsFrame() {
