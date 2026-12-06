@@ -299,41 +299,87 @@ final class BrokerBackedTerminalProcessTests: XCTestCase {
         }
     }
 
-    private final class ExitedUnreadOutputCoordinator: BrokerSessionCoordinating {
+    private final class ExitedUnreadOutputCoordinator: BrokerSessionCoordinating, @unchecked Sendable {
+        private struct State {
+            var startCallCount = 0
+            var outputReadCount = 0
+            var acknowledgedGenerations: [UInt64] = []
+            var retiredSessionIDs: [BrokerSessionID] = []
+            var finalizedExitCodes: [Int32] = []
+            var restoredLifecycle: BrokerSessionLifecycle = .exited
+            var requestedExitCode: Int32?
+            var terminationStatusError: Error?
+            var finalizationError: Error?
+            var retirementError: Error?
+            var outputSnapshotError: Error?
+            var acknowledgementError: Error?
+            var replayGeneration: UInt64?
+            var shouldBlockOutputRead = false
+            var shouldBlockRetirement = false
+            var shouldBlockAcknowledgement = false
+        }
+
         var requiresOffMainBrokerWork = true
         let sessionID = BrokerSessionID(rawValue: "exited-unread-output")
-        private(set) var startCallCount = 0
-        private(set) var outputReadCount = 0
-        private(set) var acknowledgedGenerations: [UInt64] = []
-        private(set) var retiredSessionIDs: [BrokerSessionID] = []
-        private(set) var finalizedExitCodes: [Int32] = []
-        var restoredLifecycle: BrokerSessionLifecycle = .exited
-        var requestedExitCode: Int32?
-        var terminationStatusError: Error?
-        var finalizationError: Error?
-        var retirementError: Error?
-        var outputSnapshotError: Error?
-        var acknowledgementError: Error?
-        var replayGeneration: UInt64?
+        private let lock = NSLock()
+        private var state = State()
         private let outputReadRelease = DispatchSemaphore(value: 0)
-        private var shouldBlockOutputRead = false
         private let retirementRelease = DispatchSemaphore(value: 0)
-        private var shouldBlockRetirement = false
         private let acknowledgementRelease = DispatchSemaphore(value: 0)
-        private var shouldBlockAcknowledgement = false
 
-        func blockOutputRead() { shouldBlockOutputRead = true }
+        var startCallCount: Int { lock.withLock { state.startCallCount } }
+        var outputReadCount: Int { lock.withLock { state.outputReadCount } }
+        var acknowledgedGenerations: [UInt64] { lock.withLock { state.acknowledgedGenerations } }
+        var retiredSessionIDs: [BrokerSessionID] { lock.withLock { state.retiredSessionIDs } }
+        var finalizedExitCodes: [Int32] { lock.withLock { state.finalizedExitCodes } }
+        var restoredLifecycle: BrokerSessionLifecycle {
+            get { lock.withLock { state.restoredLifecycle } }
+            set { lock.withLock { state.restoredLifecycle = newValue } }
+        }
+        var requestedExitCode: Int32? {
+            get { lock.withLock { state.requestedExitCode } }
+            set { lock.withLock { state.requestedExitCode = newValue } }
+        }
+        var terminationStatusError: Error? {
+            get { lock.withLock { state.terminationStatusError } }
+            set { lock.withLock { state.terminationStatusError = newValue } }
+        }
+        var finalizationError: Error? {
+            get { lock.withLock { state.finalizationError } }
+            set { lock.withLock { state.finalizationError = newValue } }
+        }
+        var retirementError: Error? {
+            get { lock.withLock { state.retirementError } }
+            set { lock.withLock { state.retirementError = newValue } }
+        }
+        var outputSnapshotError: Error? {
+            get { lock.withLock { state.outputSnapshotError } }
+            set { lock.withLock { state.outputSnapshotError = newValue } }
+        }
+        var acknowledgementError: Error? {
+            get { lock.withLock { state.acknowledgementError } }
+            set { lock.withLock { state.acknowledgementError = newValue } }
+        }
+        var replayGeneration: UInt64? {
+            get { lock.withLock { state.replayGeneration } }
+            set { lock.withLock { state.replayGeneration = newValue } }
+        }
+
+        func blockOutputRead() { lock.withLock { state.shouldBlockOutputRead = true } }
         func finishOutputRead() { outputReadRelease.signal() }
-        func blockRetirement() { shouldBlockRetirement = true }
+        func blockRetirement() { lock.withLock { state.shouldBlockRetirement = true } }
         func finishRetirement() {
-            shouldBlockRetirement = false
+            lock.withLock { state.shouldBlockRetirement = false }
             retirementRelease.signal()
         }
-        func blockAcknowledgement() { shouldBlockAcknowledgement = true }
+        func blockAcknowledgement() { lock.withLock { state.shouldBlockAcknowledgement = true } }
         func finishAcknowledgement() { acknowledgementRelease.signal() }
 
         private func restoredRecord(id: BrokerSessionID) -> BrokerSessionRecord {
-            BrokerSessionRecord(
+            let (lifecycle, requestedExitCode) = lock.withLock {
+                (state.restoredLifecycle, state.requestedExitCode)
+            }
+            return BrokerSessionRecord(
                 id: id,
                 channelType: .shell,
                 label: "finished",
@@ -341,8 +387,8 @@ final class BrokerBackedTerminalProcessTests: XCTestCase {
                 arguments: [],
                 workingDirectory: "/tmp",
                 environmentProfile: .shell,
-                lifecycle: restoredLifecycle,
-                exitCode: restoredLifecycle == .exited ? 9 : nil,
+                lifecycle: lifecycle,
+                exitCode: lifecycle == .exited ? 9 : nil,
                 requestedExitCode: requestedExitCode,
                 createdAt: Date(timeIntervalSince1970: 1),
                 updatedAt: Date(timeIntervalSince1970: 2),
@@ -351,7 +397,7 @@ final class BrokerBackedTerminalProcessTests: XCTestCase {
         }
 
         func start(_ request: BrokerSessionLaunchRequest, channelType: ChannelType, label: String?, attachedChannelID: UUID?) throws -> BrokerSessionRecord {
-            startCallCount += 1
+            lock.withLock { state.startCallCount += 1 }
             return BrokerSessionRecord(
                 id: BrokerSessionID(rawValue: "replacement-after-exited-output-cleanup"),
                 channelType: channelType,
@@ -373,36 +419,50 @@ final class BrokerBackedTerminalProcessTests: XCTestCase {
             restoredRecord(id: id)
         }
         func retireCompletedSession(_ id: BrokerSessionID) throws {
-            retiredSessionIDs.append(id)
-            if shouldBlockRetirement {
+            let shouldBlock = lock.withLock { () -> Bool in
+                state.retiredSessionIDs.append(id)
+                return state.shouldBlockRetirement
+            }
+            if shouldBlock {
                 _ = retirementRelease.wait(timeout: .now() + 2)
             }
-            if let retirementError { throw retirementError }
+            let error = lock.withLock { state.retirementError }
+            if let error { throw error }
         }
         func reattachableSessions() throws -> [BrokerSessionRecord] { [] }
         func exit(_ id: BrokerSessionID, exitCode: Int32) throws -> BrokerSessionRecord {
-            finalizedExitCodes.append(exitCode)
-            if let finalizationError { throw finalizationError }
-            restoredLifecycle = .exited
+            let error = lock.withLock { () -> Error? in
+                state.finalizedExitCodes.append(exitCode)
+                return state.finalizationError
+            }
+            if let error { throw error }
+            lock.withLock { state.restoredLifecycle = .exited }
             return restoredRecord(id: id)
         }
         func markErrored(_ id: BrokerSessionID) throws -> BrokerSessionRecord { throw XCTSkip("unused") }
         func updateWorkingDirectory(_ id: BrokerSessionID, to directory: String) throws -> BrokerSessionRecord { throw XCTSkip("unused") }
         func sendInput(_ id: BrokerSessionID, bytes: [UInt8]) throws {}
         func readAvailableOutput(_ id: BrokerSessionID) throws -> Data {
-            outputReadCount += 1
-            if shouldBlockOutputRead {
+            let shouldBlock = lock.withLock { () -> Bool in
+                state.outputReadCount += 1
+                return state.shouldBlockOutputRead
+            }
+            if shouldBlock {
                 _ = outputReadRelease.wait(timeout: .now() + 1)
             }
             return Data("detached-final-overflow\n".utf8)
         }
         func snapshotAvailableOutput(_ id: BrokerSessionID) throws -> BrokerOutputSnapshot {
-            outputReadCount += 1
-            if shouldBlockOutputRead {
+            let (readCount, shouldBlock) = lock.withLock { () -> (Int, Bool) in
+                state.outputReadCount += 1
+                return (state.outputReadCount, state.shouldBlockOutputRead)
+            }
+            if shouldBlock {
                 _ = outputReadRelease.wait(timeout: .now() + 1)
             }
-            if let outputSnapshotError { throw outputSnapshotError }
-            switch outputReadCount {
+            let error = lock.withLock { state.outputSnapshotError }
+            if let error { throw error }
+            switch readCount {
             case 1:
                 return BrokerOutputSnapshot(data: Data("detached-final-chunk-one\n".utf8), generation: 24)
             case 2:
@@ -412,32 +472,37 @@ final class BrokerBackedTerminalProcessTests: XCTestCase {
             }
         }
         func acknowledgeOutput(_ id: BrokerSessionID, through generation: UInt64) throws {
-            acknowledgedGenerations.append(generation)
-            if shouldBlockAcknowledgement {
+            let shouldBlock = lock.withLock { () -> Bool in
+                state.acknowledgedGenerations.append(generation)
+                return state.shouldBlockAcknowledgement
+            }
+            if shouldBlock {
                 _ = acknowledgementRelease.wait(timeout: .now() + 1)
             }
-            if let acknowledgementError { throw acknowledgementError }
+            let error = lock.withLock { state.acknowledgementError }
+            if let error { throw error }
         }
         func readScrollbackTail(_ id: BrokerSessionID, maxBytes: Int) throws -> Data { Data() }
         func readScrollbackReplay(_ id: BrokerSessionID, maxBytes: Int) throws -> ScrollbackReplay {
             ScrollbackReplay(data: Data(), source: .liveBrokerMemory, maxBytes: maxBytes)
         }
         func snapshotScrollbackReplay(_ id: BrokerSessionID, maxBytes: Int) throws -> BrokerScrollbackReplaySnapshot {
-            BrokerScrollbackReplaySnapshot(
+            let generation = replayGeneration
+            return BrokerScrollbackReplaySnapshot(
                 replay: ScrollbackReplay(
-                    data: replayGeneration == nil
+                    data: generation == nil
                         ? Data()
                         : Data("detached-final-replay\n".utf8),
                     source: .liveBrokerMemory,
                     maxBytes: maxBytes
                 ),
-                generation: replayGeneration
+                generation: generation
             )
         }
         func resize(_ id: BrokerSessionID, size: TerminalGridSize) throws {}
         func isRunning(_ id: BrokerSessionID) throws -> Bool { false }
         func terminationStatus(_ id: BrokerSessionID) throws -> Int32? {
-            if let terminationStatusError { throw terminationStatusError }
+            if let error = terminationStatusError { throw error }
             return 9
         }
         func reconcileRuntimeStatus(_ id: BrokerSessionID) throws -> BrokerSessionRecord { throw XCTSkip("unused") }

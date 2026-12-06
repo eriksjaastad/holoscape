@@ -3001,12 +3001,21 @@ final class NativePTYBrokerSessionRuntimeTests: XCTestCase {
         }
     }
 
-    func testPollingReadDefersOutputUntilScrollbackPersistenceSucceedsWithoutBlocking() throws {
-        let appender = BlockingScrollbackAppender(shouldFail: false)
-        let runtime = NativePTYBrokerSessionRuntime(scrollbackAppender: appender.append)
+    func testPollingReadDefersOutputUntilAllQueuedScrollbackPersistenceSucceedsWithoutBlocking() throws {
+        let appender = SequencedBlockingScrollbackAppender()
+        let outputReader = ScriptedOutputReader(chunks: [
+            Data("first-persisted-chunk\n".utf8),
+            Data("persisted-scrollback-marker\n".utf8),
+        ])
+        let runtime = NativePTYBrokerSessionRuntime(
+            scrollbackAppender: appender.append,
+            installsOutputReadabilityHandler: false,
+            outputReader: outputReader.read
+        )
         let id = BrokerSessionID(rawValue: "delayed-disk-scrollback-native-pty-runtime-test")
         let request = BrokerSessionLaunchRequest(
-            command: "/bin/cat",
+            command: "/bin/sh",
+            arguments: ["-c", "exec sleep 30"],
             workingDirectory: "/tmp",
             environmentProfile: .shell,
             initialSize: TerminalGridSize(columns: 80, rows: 24)
@@ -3014,19 +3023,33 @@ final class NativePTYBrokerSessionRuntimeTests: XCTestCase {
         let outputAvailable = DispatchSemaphore(value: 0)
 
         try runtime.createSession(id: id, request: request)
-        defer { try? runtime.markSessionErrored(id: id) }
+        defer {
+            appender.releaseAll()
+            try? runtime.markSessionErrored(id: id)
+        }
         try runtime.setOutputAvailabilityHandler(id: id) { _ in
             outputAvailable.signal()
         }
 
-        try runtime.sendInput(id: id, bytes: Array("persisted-scrollback-marker\n".utf8))
-        XCTAssertEqual(appender.waitUntilEntered(), .success)
+        XCTAssertTrue(try runtime.consumeOutputReadabilityEvent(id: id))
+        XCTAssertEqual(appender.waitUntilEntered(attempt: 1), .success)
+        XCTAssertTrue(try runtime.consumeOutputReadabilityEvent(id: id))
         XCTAssertEqual(try runtime.readAvailableOutput(id: id), Data())
         XCTAssertEqual(outputAvailable.wait(timeout: .now() + 0.1), .timedOut)
 
-        appender.release()
+        appender.release(attempt: 1)
+        XCTAssertEqual(appender.waitUntilEntered(attempt: 2), .success)
+        XCTAssertEqual(
+            outputAvailable.wait(timeout: .now() + 0.1),
+            .timedOut,
+            "A completed prefix is not readable while a later queued chunk is still unpersisted"
+        )
+        XCTAssertEqual(try runtime.readAvailableOutput(id: id), Data())
+
+        appender.release(attempt: 2)
         XCTAssertEqual(outputAvailable.wait(timeout: .now() + 3), .success)
         let output = String(decoding: try runtime.readAvailableOutput(id: id), as: UTF8.self)
+        XCTAssertTrue(output.contains("first-persisted-chunk"), output)
         XCTAssertTrue(output.contains("persisted-scrollback-marker"), output)
     }
 
@@ -3670,6 +3693,79 @@ private final class RetirementFillingOutputReader: @unchecked Sendable {
             count: emittedCount
         )
         return (emittedCount, 0)
+    }
+}
+
+private final class ScriptedOutputReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private var chunks: [Data]
+
+    init(chunks: [Data]) {
+        self.chunks = chunks
+    }
+
+    func read(
+        _ descriptor: Int32,
+        _ buffer: UnsafeMutableRawPointer?,
+        _ count: Int
+    ) -> (count: Int, errno: Int32) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !chunks.isEmpty else { return (-1, EAGAIN) }
+        let data = chunks.removeFirst()
+        let emittedCount = min(count, data.count)
+        data.copyBytes(
+            to: buffer!.assumingMemoryBound(to: UInt8.self),
+            count: emittedCount
+        )
+        return (emittedCount, 0)
+    }
+}
+
+private final class SequencedBlockingScrollbackAppender: @unchecked Sendable {
+    private let lock = NSLock()
+    private let firstEntered = DispatchSemaphore(value: 0)
+    private let secondEntered = DispatchSemaphore(value: 0)
+    private let firstRelease = DispatchSemaphore(value: 0)
+    private let secondRelease = DispatchSemaphore(value: 0)
+    private var attemptCount = 0
+
+    func append(_ data: Data, for id: BrokerSessionID) throws {
+        let attempt = lock.withLock { () -> Int in
+            attemptCount += 1
+            return attemptCount
+        }
+        switch attempt {
+        case 1:
+            firstEntered.signal()
+            _ = firstRelease.wait(timeout: .now() + 3)
+        case 2:
+            secondEntered.signal()
+            _ = secondRelease.wait(timeout: .now() + 3)
+        default:
+            XCTFail("Unexpected scrollback persistence attempt \(attempt)")
+        }
+    }
+
+    func waitUntilEntered(attempt: Int) -> DispatchTimeoutResult {
+        switch attempt {
+        case 1: firstEntered.wait(timeout: .now() + 3)
+        case 2: secondEntered.wait(timeout: .now() + 3)
+        default: .timedOut
+        }
+    }
+
+    func release(attempt: Int) {
+        switch attempt {
+        case 1: firstRelease.signal()
+        case 2: secondRelease.signal()
+        default: break
+        }
+    }
+
+    func releaseAll() {
+        firstRelease.signal()
+        secondRelease.signal()
     }
 }
 
