@@ -738,6 +738,7 @@ final class NativePTYBrokerSessionRuntime: BrokerSessionRuntime, BrokerSessionIn
         private func completePersistenceWrite(byteCount: Int, failureReason: String?) -> Bool {
             var nextWrite: Data?
             var shouldResumeOutputRead = false
+            var shouldSignalOutputAvailability = false
             lock.lock()
             outputPersistenceBytesOutstanding = max(0, outputPersistenceBytesOutstanding - byteCount)
             if let failureReason {
@@ -753,6 +754,7 @@ final class NativePTYBrokerSessionRuntime: BrokerSessionRuntime, BrokerSessionIn
             } else {
                 outputPersistenceWriteInFlight = false
             }
+            shouldSignalOutputAvailability = outputPersistenceBytesOutstanding == 0
             if outputReadPausedForPersistence,
                scrollbackPersistenceFailureReason == nil,
                outputPersistenceBytesOutstanding < maxScrollbackBytes,
@@ -770,7 +772,9 @@ final class NativePTYBrokerSessionRuntime: BrokerSessionRuntime, BrokerSessionIn
             if let nextWrite {
                 schedulePersistenceWrite(nextWrite)
             }
-            signalOutputAvailability()
+            if shouldSignalOutputAvailability {
+                signalOutputAvailability()
+            }
             return shouldResumeOutputRead
         }
 
