@@ -187,6 +187,115 @@ final class ChannelOutputSearchModelTests: XCTestCase {
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
     }
 
+    func testTerminalRevealHighlightsMatchAndScrollsItsRowIntoView() {
+        let terminal = HoloscapeTerminalView(
+            frame: NSRect(x: 0, y: 0, width: 320, height: 120),
+            options: TerminalOptions(cols: 20, rows: 3, scrollback: 100)
+        )
+        terminal.feed(text: "first needle\r\n")
+        for index in 0..<12 {
+            terminal.feed(text: "filler \(index)\r\n")
+        }
+        terminal.feed(text: "last needle")
+        let bottomOffset = terminal.terminal.buffer.yDisp
+        XCTAssertGreaterThan(bottomOffset, 0)
+
+        let controller = ChannelOutputSearchController()
+        let channelID = UUID()
+        controller.register(channelID: channelID, source: .terminal(terminal))
+        controller.activate(channelID: channelID)
+        controller.present()
+        controller.updateQuery("needle")
+
+        XCTAssertTrue(terminal.selection.active)
+        XCTAssertEqual(terminal.selection.start, Position(col: 6, row: 0))
+        XCTAssertEqual(terminal.selection.end, Position(col: 12, row: 0))
+        XCTAssertEqual(terminal.terminal.buffer.yDisp, 0)
+
+        XCTAssertEqual(controller.next()?.text, "needle")
+        XCTAssertTrue(terminal.selection.active)
+        XCTAssertEqual(terminal.selection.start.col, 5)
+        XCTAssertEqual(terminal.selection.end.col, 11)
+        XCTAssertEqual(terminal.selection.end.row, terminal.selection.start.row)
+        XCTAssertGreaterThan(terminal.selection.start.row, 0)
+        XCTAssertGreaterThan(terminal.terminal.buffer.yDisp, 0)
+        XCTAssertEqual(terminal.terminal.buffer.yDisp, bottomOffset)
+        XCTAssertGreaterThanOrEqual(
+            terminal.selection.start.row,
+            terminal.terminal.buffer.yDisp
+        )
+        XCTAssertLessThan(
+            terminal.selection.start.row,
+            terminal.terminal.buffer.yDisp + terminal.terminal.rows
+        )
+    }
+
+    func testTextRevealHighlightsMatchAndScrollsItsRangeIntoView() {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 80))
+        scrollView.hasVerticalScroller = true
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 2_000))
+        textView.isVerticallyResizable = true
+        textView.textContainer?.containerSize = NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        let prefix = (0..<80).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        textView.string = prefix + "target needle"
+        scrollView.documentView = textView
+        textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+        XCTAssertEqual(scrollView.contentView.bounds.origin.y, 0)
+
+        let controller = ChannelOutputSearchController()
+        let channelID = UUID()
+        controller.register(channelID: channelID, source: .textView(textView))
+        controller.activate(channelID: channelID)
+        controller.present()
+        controller.updateQuery("needle")
+
+        let expectedRange = (textView.string as NSString).range(of: "needle")
+        XCTAssertEqual(textView.selectedRange(), expectedRange)
+        XCTAssertGreaterThan(scrollView.contentView.bounds.origin.y, 0)
+        let glyphRange = textView.layoutManager!.glyphRange(
+            forCharacterRange: expectedRange,
+            actualCharacterRange: nil
+        )
+        let matchRect = textView.layoutManager!.boundingRect(
+            forGlyphRange: glyphRange,
+            in: textView.textContainer!
+        )
+        XCTAssertTrue(scrollView.documentVisibleRect.intersects(matchRect))
+    }
+
+    func testClosingSearchClearsTerminalAndTextHighlights() {
+        let terminal = HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        terminal.feed(text: "cat")
+        let terminalController = ChannelOutputSearchController()
+        let terminalChannel = UUID()
+        terminalController.register(channelID: terminalChannel, source: .terminal(terminal))
+        terminalController.activate(channelID: terminalChannel)
+        terminalController.present()
+        terminalController.updateQuery("cat")
+        XCTAssertTrue(terminal.selection.active)
+
+        terminalController.close()
+
+        XCTAssertFalse(terminalController.isPresented)
+        XCTAssertFalse(terminal.selection.active)
+
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
+        textView.string = "cat"
+        let textController = ChannelOutputSearchController()
+        let textChannel = UUID()
+        textController.register(channelID: textChannel, source: .textView(textView))
+        textController.activate(channelID: textChannel)
+        textController.present()
+        textController.updateQuery("cat")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 3))
+
+        textController.close()
+
+        XCTAssertFalse(textController.isPresented)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 0))
+    }
+
     func testInactiveControllerDoesNotSnapshotAndCloseReleasesTransientOutput() {
         let channelID = UUID()
         let storage = NSTextStorage(string: String(repeating: "private output ", count: 1_000))
