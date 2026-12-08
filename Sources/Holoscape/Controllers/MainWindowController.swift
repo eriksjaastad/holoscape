@@ -193,6 +193,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     static let minimumSidebarContentWidth = WorkspaceResizeContract.minimumSidebarWidth
     static let minimumMainContentWidth = WorkspaceResizeContract.minimumMainContentWidth
     static let minimumWindowContentSize = WorkspaceResizeContract.minimumWindowContentSize
+    static let defaultWindowFrame = NSRect(x: 100, y: 100, width: 1000, height: 700)
 
     internal var activeSkinLayoutForTesting: SkinLayoutDescriptor? { activeSkinLayout }
     internal var channelVesselViewForTesting: ChannelVesselView { channelVesselView }
@@ -241,12 +242,32 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     internal var tabsIslandViewForTesting: FreeformIslandView? { tabsIslandView }
     internal var inputHeightForTesting: CGFloat { inputHeightConstraint?.constant ?? inputMinHeight }
 
-    init(channelManager: ChannelManager, configService: ConfigService) {
+    private static func visibleFrameForRestoration(persisted: PersistedWindowFrame?) -> CGRect? {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return nil }
+
+        if let persisted {
+            let saved = persisted.cgRect
+            if saved.width.isFinite, saved.height.isFinite,
+               saved.minX.isFinite, saved.minY.isFinite,
+               saved.maxX.isFinite, saved.maxY.isFinite,
+               let matchingScreen = screens.first(where: { $0.visibleFrame.intersects(saved) }) {
+                return matchingScreen.visibleFrame
+            }
+        }
+        return NSScreen.main?.visibleFrame ?? screens[0].visibleFrame
+    }
+
+    init(
+        channelManager: ChannelManager,
+        configService: ConfigService,
+        restoreVisibleFrame: CGRect? = nil
+    ) {
         self.channelManager = channelManager
         self.configService = configService
 
         // Create window
-        let windowRect = NSRect(x: 100, y: 100, width: 1000, height: 700)
+        let windowRect = Self.defaultWindowFrame
         self.window = NSWindow(
             contentRect: windowRect,
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
@@ -309,6 +330,15 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         // chrome bands (top/right/bottom/left decorative strips around the
         // whole window) are managed separately via ChromeRegionManager.
         let config = configService.load()
+        let visibleFrame = restoreVisibleFrame
+            ?? Self.visibleFrameForRestoration(persisted: config.windowFrame)
+            ?? windowRect
+        let restoredFrame = WindowGeometry.restoredFrame(
+            persisted: config.windowFrame,
+            visibleFrame: visibleFrame,
+            defaultFrame: windowRect
+        )
+        self.window.setFrame(restoredFrame, display: false)
         self.sidebarExpanded = config.sidebarExpanded ?? true
         self.currentAppearance = config.appearance
 
@@ -1071,6 +1101,11 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
 
     // MARK: - NSWindowDelegate
 
+    func windowDidMove(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        _ = saveWindowFrame()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         guard let id = activeChannelId,
               let channel = channelManager.channel(for: id) else { return }
@@ -1087,6 +1122,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
 
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        _ = saveWindowFrame()
         elapsedTimeTimer?.invalidate()
         elapsedTimeTimer = nil
         pendingReloadWorkItem?.cancel()
@@ -1337,6 +1373,13 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         }
         saveStateWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: item)
+    }
+
+    @discardableResult
+    func saveWindowFrame() -> Bool {
+        var config = configService.load()
+        config.windowFrame = PersistedWindowFrame(rect: window.frame)
+        return configService.save(config)
     }
 
     @discardableResult

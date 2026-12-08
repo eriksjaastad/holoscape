@@ -1,9 +1,72 @@
 import Foundation
 
+/// The window frame persisted in the user config without coupling the model to AppKit.
+struct PersistedWindowFrame: Codable, Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    init(rect: CGRect) {
+        self.init(
+            x: Double(rect.origin.x),
+            y: Double(rect.origin.y),
+            width: Double(rect.size.width),
+            height: Double(rect.size.height)
+        )
+    }
+
+    var cgRect: CGRect {
+        CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// Pure geometry policy for restoring a saved main-window frame.
+struct WindowGeometry {
+    static func restoredFrame(
+        persisted: PersistedWindowFrame?,
+        visibleFrame: CGRect,
+        defaultFrame: CGRect
+    ) -> CGRect {
+        guard isUsable(defaultFrame), isUsable(visibleFrame), let persisted else {
+            return defaultFrame
+        }
+
+        let restored = persisted.cgRect
+        guard isUsable(restored),
+              restored.intersects(visibleFrame),
+              restored.width <= visibleFrame.width,
+              restored.height <= visibleFrame.height
+        else {
+            return defaultFrame
+        }
+
+        let x = min(max(restored.minX, visibleFrame.minX), visibleFrame.maxX - restored.width)
+        let y = min(max(restored.minY, visibleFrame.minY), visibleFrame.maxY - restored.height)
+        return CGRect(x: x, y: y, width: restored.width, height: restored.height)
+    }
+
+    private static func isUsable(_ rect: CGRect) -> Bool {
+        rect.width.isFinite && rect.height.isFinite
+            && rect.minX.isFinite && rect.minY.isFinite
+            && rect.maxX.isFinite && rect.maxY.isFinite
+            && rect.width > 0 && rect.height > 0
+    }
+}
+
 struct HoloscapeConfig: Codable, Equatable, Sendable {
     var appearance: AppearanceConfig
     var channels: [ChannelMetadata]
     var lastLaunchTimestamp: Date?
+    /// The last main-window frame, absent on first launch and in older configs.
+    var windowFrame: PersistedWindowFrame? = nil
     /// Highest instance ordinal ever assigned per normalized launch label.
     /// Optional so configurations written before durable numbering still decode.
     var channelInstanceHighWaterMarks: [String: Int]? = nil

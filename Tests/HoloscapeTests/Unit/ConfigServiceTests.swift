@@ -206,7 +206,8 @@ final class ConfigServiceTests: XCTestCase {
                     workingDirectory: "/tmp"
                 ),
             ],
-            lastLaunchTimestamp: Date()
+            lastLaunchTimestamp: Date(),
+            windowFrame: PersistedWindowFrame(x: 120, y: 140, width: 1000, height: 700)
         )
 
         let encoder = JSONEncoder()
@@ -222,6 +223,78 @@ final class ConfigServiceTests: XCTestCase {
         XCTAssertEqual(decoded.appearance.fontFamily, config.appearance.fontFamily)
         XCTAssertEqual(decoded.channels.count, config.channels.count)
         XCTAssertEqual(decoded.channels.first?.type, .shell)
+        XCTAssertEqual(decoded.windowFrame, config.windowFrame)
+    }
+
+    func testDefaultConfigStartsWithoutPersistedWindowFrame() {
+        XCTAssertNil(HoloscapeConfig.default.windowFrame)
+    }
+
+    func testWindowGeometryPreservesValidFrameInsideVisibleScreen() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let persisted = PersistedWindowFrame(x: 120, y: 140, width: 1000, height: 700)
+        let defaultFrame = CGRect(x: 100, y: 100, width: 1000, height: 700)
+
+        XCTAssertEqual(
+            WindowGeometry.restoredFrame(
+                persisted: persisted,
+                visibleFrame: visibleFrame,
+                defaultFrame: defaultFrame
+            ),
+            persisted.cgRect
+        )
+    }
+
+    func testWindowGeometryClampsPartiallyOffscreenFrame() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let persisted = PersistedWindowFrame(x: -40, y: 260, width: 1000, height: 700)
+        let defaultFrame = CGRect(x: 100, y: 100, width: 1000, height: 700)
+
+        XCTAssertEqual(
+            WindowGeometry.restoredFrame(
+                persisted: persisted,
+                visibleFrame: visibleFrame,
+                defaultFrame: defaultFrame
+            ),
+            CGRect(x: 0, y: 200, width: 1000, height: 700)
+        )
+    }
+
+    func testWindowGeometryFallsBackForFullyOffscreenFrame() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let persisted = PersistedWindowFrame(x: 2000, y: 2000, width: 1000, height: 700)
+        let defaultFrame = CGRect(x: 100, y: 100, width: 1000, height: 700)
+
+        XCTAssertEqual(
+            WindowGeometry.restoredFrame(
+                persisted: persisted,
+                visibleFrame: visibleFrame,
+                defaultFrame: defaultFrame
+            ),
+            defaultFrame
+        )
+    }
+
+    func testWindowGeometryFallsBackForInvalidFrame() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let defaultFrame = CGRect(x: 100, y: 100, width: 1000, height: 700)
+        let invalidFrames = [
+            PersistedWindowFrame(x: 0, y: 0, width: 0, height: 700),
+            PersistedWindowFrame(x: 0, y: 0, width: 1000, height: -1),
+            PersistedWindowFrame(x: .nan, y: 0, width: 1000, height: 700)
+        ]
+
+        for invalid in invalidFrames {
+            XCTAssertEqual(
+                WindowGeometry.restoredFrame(
+                    persisted: invalid,
+                    visibleFrame: visibleFrame,
+                    defaultFrame: defaultFrame
+                ),
+                defaultFrame,
+                "Expected invalid frame \(invalid) to use the default"
+            )
+        }
     }
 
     func testMalformedConfigFallsBackToDefaults() throws {
