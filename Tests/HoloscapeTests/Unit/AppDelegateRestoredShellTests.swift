@@ -28,6 +28,58 @@ final class AppDelegateRestoredShellTests: XCTestCase {
         XCTAssertTrue(didRequestQuit)
     }
 
+    func testMainWindowPersistsGeometryOnMoveAndApplicationQuit() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: manager, configService: configService)
+        let expected = NSRect(x: 180, y: 220, width: 900, height: 650)
+        controller.window.setFrame(expected, display: false)
+        controller.windowDidMove(
+            Notification(name: NSWindow.didMoveNotification, object: controller.window)
+        )
+
+        XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: expected))
+
+        let movedAgain = NSRect(x: 240, y: 180, width: 1100, height: 720)
+        controller.window.setFrame(movedAgain, display: false)
+        let appDelegate = AppDelegate()
+        appDelegate.windowControllerRef = controller
+        appDelegate.applicationWillTerminate(
+            Notification(name: NSApplication.willTerminateNotification)
+        )
+
+        XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: movedAgain))
+    }
+
+    func testMainWindowRestoresPersistedGeometryOnLaunch() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryRestoreTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        var config = configService.load()
+        config.windowFrame = PersistedWindowFrame(x: 180, y: 140, width: 900, height: 650)
+        XCTAssertTrue(configService.save(config))
+
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(
+            channelManager: manager,
+            configService: configService,
+            restoreVisibleFrame: visibleFrame
+        )
+
+        XCTAssertEqual(controller.window.frame, config.windowFrame?.cgRect)
+    }
+
     func testCrashContextReportsUnavailablePersistedHistory() {
         let failure = HistorySnapshotLoadFailure(
             operation: .decode,

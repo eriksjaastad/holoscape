@@ -227,6 +227,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
             NSLog("HistoryBuffer final flush failed during app termination: %@", error.localizedDescription)
         }
         windowController?.historyBuffer.stopPeriodicFlush()
+        _ = windowController?.saveWindowFrame()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
