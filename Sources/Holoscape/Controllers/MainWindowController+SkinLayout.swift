@@ -253,6 +253,8 @@ extension MainWindowController {
         let isRectangularNow = currentWindowShape == nil
         let shouldReconstruct = isRectangularNow != (targetShape == nil)
         if shouldReconstruct {
+            beginWindowReconstruction()
+            defer { endWindowReconstruction() }
             guard let contentView = window.contentView else {
                 NSLog("MainWindowController: applyWindowShape skipped — window has no contentView")
                 return
@@ -411,23 +413,42 @@ extension MainWindowController {
                     )
                 }
             }
+            watchedSkinName = name
+            skinEngine.startWatching(skinName: name)
         } catch {
             NSLog("MainWindowController: reloadSkin('\(name)') failed: \(error) — keeping previous SkinContext")
         }
-
-        skinEngine.startWatching(skinName: name)
     }
 
     // MARK: - SkinEngineFileWatcherDelegate
 
     func skinEngineDidDetectChange(in directory: URL) {
         pendingReloadWorkItem?.cancel()
-        let skinName = directory.lastPathComponent
+        let skinName = Self.skinName(
+            forWatchedDirectory: directory,
+            preferredName: watchedSkinName
+        )
         let item = DispatchWorkItem { [weak self] in
             self?.reloadSkin(named: skinName)
         }
         pendingReloadWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: item)
+    }
+
+    static func skinName(
+        forWatchedDirectory directory: URL,
+        preferredName: String? = nil
+    ) -> String {
+        if let preferredName { return preferredName }
+        guard directory.pathExtension.lowercased() == "wamp" else {
+            return directory.lastPathComponent
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            return directory.lastPathComponent
+        }
+        return directory.deletingPathExtension().lastPathComponent
     }
 
     /// Pure helper: build the `SkinContext` the controller should hold

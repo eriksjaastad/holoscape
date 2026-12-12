@@ -44,6 +44,12 @@ final class AppDelegateRestoredShellTests: XCTestCase {
             Notification(name: NSWindow.didMoveNotification, object: controller.window)
         )
 
+        XCTAssertNotEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: expected),
+            "A live drag must not synchronously write durable geometry"
+        )
+        controller.flushWindowFrameSaveForTesting()
         XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: expected))
 
         let movedAgain = NSRect(x: 240, y: 180, width: 1100, height: 720)
@@ -55,6 +61,177 @@ final class AppDelegateRestoredShellTests: XCTestCase {
         )
 
         XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: movedAgain))
+    }
+
+    func testMainWindowPersistsResizeGeometryWithTheSameDebounce() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryResizeTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: manager, configService: configService)
+        let resized = NSRect(x: 180, y: 220, width: 1200, height: 780)
+        controller.window.setFrame(resized, display: false)
+        controller.windowDidResize(
+            Notification(name: NSWindow.didResizeNotification, object: controller.window)
+        )
+
+        XCTAssertNotEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: resized),
+            "A live resize must use the same deferred geometry save as a move"
+        )
+        controller.flushWindowFrameSaveForTesting()
+        XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: resized))
+    }
+
+    func testDeferredGeometrySaveKeepsMovedFrameAcrossWindowReconstruction() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryReconstructionTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: manager, configService: configService)
+        let moved = NSRect(x: 260, y: 190, width: 1040, height: 740)
+        controller.window.setFrame(moved, display: false)
+        controller.windowDidMove(
+            Notification(name: NSWindow.didMoveNotification, object: controller.window)
+        )
+
+        let oldWindow = controller.window
+        let contentView = try XCTUnwrap(oldWindow.contentView)
+        controller.beginWindowReconstruction()
+        let reconstruction = ShapedWindowController(
+            environment: ["HOLOSCAPE_AMPLIFY_SHAPED_WINDOWS": "1"]
+        ).reconstructWindow(
+            currentWindow: oldWindow,
+            contentView: contentView,
+            targetShape: nil
+        )
+        controller.window = reconstruction.newWindow
+        controller.window.delegate = controller
+        controller.window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: 900), display: false)
+        controller.endWindowReconstruction()
+
+        controller.flushWindowFrameSaveForTesting()
+
+        XCTAssertEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: moved),
+            "The debounced save must persist the frame captured before reconstruction"
+        )
+    }
+
+    func testTerminationPreservesLastNormalGeometryWhileWindowIsFullScreen() throws {
+        let normalFrame = NSRect(x: 180, y: 220, width: 900, height: 650)
+        let persisted = MainWindowController.windowFrameForPersistence(
+            isFullScreen: true,
+            currentFrame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            lastNormalFrame: normalFrame,
+            fallback: nil
+        )
+
+        XCTAssertEqual(persisted, normalFrame)
+    }
+
+    func testTerminationPreservesNormalGeometryAfterFullScreenWindowReconstruction() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryFullScreenReconstructionTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: manager, configService: configService)
+        let normal = NSRect(x: 180, y: 220, width: 900, height: 650)
+        controller.window.setFrame(normal, display: false)
+        controller.windowWillEnterFullScreen(
+            Notification(name: NSWindow.willEnterFullScreenNotification, object: controller.window)
+        )
+
+        let oldWindow = controller.window
+        let contentView = try XCTUnwrap(oldWindow.contentView)
+        controller.beginWindowReconstruction()
+        let replacement = ShapedWindowController(
+            environment: ["HOLOSCAPE_AMPLIFY_SHAPED_WINDOWS": "1"]
+        ).reconstructWindow(
+            currentWindow: oldWindow,
+            contentView: contentView,
+            targetShape: ResolvedWindowShape(kind: .polygons([
+                Polygon(points: [
+                    Point(x: 0, y: 0),
+                    Point(x: 100, y: 0),
+                    Point(x: 50, y: 100),
+                ]),
+            ]))
+        )
+        controller.window = replacement.newWindow
+        controller.window.delegate = controller
+        controller.window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: 900), display: false)
+        controller.endWindowReconstruction()
+
+        let appDelegate = AppDelegate()
+        appDelegate.windowControllerRef = controller
+        appDelegate.applicationWillTerminate(
+            Notification(name: NSApplication.willTerminateNotification)
+        )
+
+        XCTAssertEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: normal),
+            "Termination must use explicit full-screen state after reconstruction drops the style bit"
+        )
+    }
+
+    func testNormalMoveAfterFullScreenWindowReconstructionResumesGeometryPersistence() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryPostFullScreenReconstructionTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: manager, configService: configService)
+        controller.window.setFrame(NSRect(x: 180, y: 220, width: 900, height: 650), display: false)
+        controller.windowWillEnterFullScreen(
+            Notification(name: NSWindow.willEnterFullScreenNotification, object: controller.window)
+        )
+
+        let oldWindow = controller.window
+        let contentView = try XCTUnwrap(oldWindow.contentView)
+        controller.beginWindowReconstruction()
+        let replacement = ShapedWindowController(
+            environment: ["HOLOSCAPE_AMPLIFY_SHAPED_WINDOWS": "1"]
+        ).reconstructWindow(
+            currentWindow: oldWindow,
+            contentView: contentView,
+            targetShape: nil
+        )
+        controller.window = replacement.newWindow
+        controller.window.delegate = controller
+        controller.endWindowReconstruction()
+        controller.finishWindowReconstructionForTesting()
+
+        let moved = NSRect(x: 320, y: 210, width: 960, height: 700)
+        controller.window.setFrame(moved, display: false)
+        controller.windowDidMove(
+            Notification(name: NSWindow.didMoveNotification, object: controller.window)
+        )
+        controller.flushWindowFrameSaveForTesting()
+
+        XCTAssertEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: moved),
+            "A normal move after reconstruction must clear stale full-screen state"
+        )
     }
 
     func testMainWindowRestoresPersistedGeometryOnLaunch() throws {

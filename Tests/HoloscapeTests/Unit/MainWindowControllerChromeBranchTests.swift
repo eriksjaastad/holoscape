@@ -223,6 +223,72 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: nil))
     }
 
+    func testSearchReturnShortcutRequiresSearchFieldFocus() throws {
+        let controller = try makeController()
+
+        XCTAssertFalse(
+            controller.shouldRouteSearchShortcut(eventWindow: controller.window, keyCode: 36),
+            "Return must remain available to the composer when search does not own focus"
+        )
+
+        controller.presentSearch()
+
+        XCTAssertTrue(
+            controller.shouldRouteSearchShortcut(eventWindow: controller.window, keyCode: 36),
+            "Return must advance search when the search field owns focus"
+        )
+
+        let nextButton = try XCTUnwrap(
+            controller.searchBarForTesting.subviews
+                .compactMap { $0 as? NSButton }
+                .first { $0.accessibilityIdentifier() == "search-next" }
+        )
+        XCTAssertTrue(controller.window.makeFirstResponder(nextButton))
+        XCTAssertFalse(
+            controller.shouldRouteSearchShortcut(eventWindow: controller.window, keyCode: 36),
+            "Return must pass through when a search navigation button owns focus"
+        )
+        XCTAssertFalse(
+            controller.shouldRouteSearchShortcut(eventWindow: controller.window, keyCode: 76),
+            "Enter must pass through when a search navigation button owns focus"
+        )
+    }
+
+    func testWampWatcherNameDropsOnlyTheBundleExtension() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SkinWatcherNameTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bundleFile = root.appendingPathComponent("Example.wamp")
+        XCTAssertTrue(FileManager.default.createFile(atPath: bundleFile.path, contents: Data()))
+        let directorySkin = root.appendingPathComponent("ExampleDirectory.wamp")
+        try FileManager.default.createDirectory(at: directorySkin, withIntermediateDirectories: false)
+
+        XCTAssertEqual(
+            MainWindowController.skinName(
+                forWatchedDirectory: bundleFile
+            ),
+            "Example"
+        )
+        XCTAssertEqual(
+            MainWindowController.skinName(
+                forWatchedDirectory: directorySkin
+            ),
+            "ExampleDirectory.wamp"
+        )
+        try FileManager.default.removeItem(at: bundleFile)
+        XCTAssertEqual(
+            MainWindowController.skinName(
+                forWatchedDirectory: bundleFile,
+                preferredName: "Example"
+            ),
+            "Example",
+            "A transiently missing bundle must retain the logical name captured at watch setup"
+        )
+    }
+
     func testSearchBarCloseRouteClearsVisibleMatch() throws {
         let controller = try makeController()
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
