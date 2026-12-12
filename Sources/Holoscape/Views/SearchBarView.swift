@@ -40,6 +40,19 @@ final class SearchBarView: NSView, NSTextFieldDelegate {
         searchField.selectText(nil)
     }
 
+    func searchFieldOwnsFocus(in window: NSWindow?) -> Bool {
+        guard let responder = window?.firstResponder else { return false }
+        if responder === searchField { return true }
+        if let responderView = responder as? NSView,
+           responderView.isDescendant(of: searchField) {
+            return true
+        }
+        if let fieldEditor = responder as? NSTextView {
+            return (fieldEditor.delegate as AnyObject?) === searchField
+        }
+        return false
+    }
+
     func clear() {
         setQuery("")
         updateMatchInfo(total: 0, current: 0)

@@ -253,6 +253,8 @@ extension MainWindowController {
         let isRectangularNow = currentWindowShape == nil
         let shouldReconstruct = isRectangularNow != (targetShape == nil)
         if shouldReconstruct {
+            beginWindowReconstruction()
+            defer { endWindowReconstruction() }
             guard let contentView = window.contentView else {
                 NSLog("MainWindowController: applyWindowShape skipped — window has no contentView")
                 return
@@ -432,6 +434,11 @@ extension MainWindowController {
 
     static func skinName(forWatchedDirectory directory: URL) -> String {
         guard directory.pathExtension.lowercased() == "wamp" else {
+            return directory.lastPathComponent
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
             return directory.lastPathComponent
         }
         return directory.deletingPathExtension().lastPathComponent

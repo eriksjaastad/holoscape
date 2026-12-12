@@ -163,6 +163,9 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     var pendingReloadWorkItem: DispatchWorkItem?
     private var windowFrameSaveWorkItem: DispatchWorkItem?
     private var lastNormalWindowFrame: NSRect = .zero
+    private var isWindowInFullScreen = false
+    var isReconstructingWindow = false
+    private var windowReconstructionReleaseWorkItem: DispatchWorkItem?
     private let readerModeController = ReaderModeController()
 
     private weak var densityFullMenuItem: NSMenuItem?
@@ -216,12 +219,24 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     internal func shouldRouteSearchShortcut(eventWindow: NSWindow?, keyCode: UInt16) -> Bool {
         guard shouldRouteSearchShortcut(eventWindow: eventWindow) else { return false }
         guard keyCode == 36 || keyCode == 76 else { return true }
-        return firstResponderBelongs(to: searchBar)
+        return searchBar.searchFieldOwnsFocus(in: eventWindow)
     }
     internal func flushWindowFrameSaveForTesting() {
-        windowFrameSaveWorkItem?.cancel()
-        windowFrameSaveWorkItem = nil
-        _ = saveWindowFrame()
+        windowFrameSaveWorkItem?.perform()
+    }
+    internal func beginWindowReconstruction() {
+        windowReconstructionReleaseWorkItem?.cancel()
+        windowReconstructionReleaseWorkItem = nil
+        isReconstructingWindow = true
+    }
+    internal func endWindowReconstruction() {
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.isReconstructingWindow = false
+            self.windowReconstructionReleaseWorkItem = nil
+        }
+        windowReconstructionReleaseWorkItem = item
+        DispatchQueue.main.async(execute: item)
     }
     internal var inputResizeHandleForTesting: InputResizeHandleView { inputResizeHandle }
     internal var inputBoxForTesting: InputBoxView { inputBox }
@@ -1123,9 +1138,18 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
 
     func windowDidMove(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
-        guard !window.styleMask.contains(.fullScreen) else { return }
+        guard !isReconstructingWindow else { return }
+        guard !isWindowEffectivelyFullScreen else { return }
         lastNormalWindowFrame = window.frame
-        scheduleWindowFrameSave()
+        scheduleWindowFrameSave(for: window.frame)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        guard !isReconstructingWindow else { return }
+        guard !isWindowEffectivelyFullScreen else { return }
+        lastNormalWindowFrame = window.frame
+        scheduleWindowFrameSave(for: window.frame)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -1138,6 +1162,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         guard (notification.object as? NSWindow) === window else { return }
         windowFrameSaveWorkItem?.cancel()
         windowFrameSaveWorkItem = nil
+        isWindowInFullScreen = true
         lastNormalWindowFrame = window.frame
     }
 
@@ -1146,6 +1171,10 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        isWindowInFullScreen = false
+        lastNormalWindowFrame = window.frame
+        scheduleWindowFrameSave(for: window.frame)
         updateChromeZoomButtonLabel(isFullScreen: false)
     }
 
@@ -1408,14 +1437,21 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
 
     @discardableResult
     func saveWindowFrame() -> Bool {
+        saveWindowFrame(capturedNormalFrame: nil)
+    }
+
+    @discardableResult
+    private func saveWindowFrame(capturedNormalFrame: NSRect?) -> Bool {
         var config = configService.load()
+        let isFullScreen = isWindowEffectivelyFullScreen
+        let capturedOrCurrentFrame = capturedNormalFrame ?? window.frame
         let frame = Self.windowFrameForPersistence(
-            isFullScreen: window.styleMask.contains(.fullScreen),
-            currentFrame: window.frame,
-            lastNormalFrame: lastNormalWindowFrame,
+            isFullScreen: isFullScreen,
+            currentFrame: capturedOrCurrentFrame,
+            lastNormalFrame: capturedNormalFrame ?? lastNormalWindowFrame,
             fallback: config.windowFrame
         )
-        if !window.styleMask.contains(.fullScreen) {
+        if !isFullScreen {
             lastNormalWindowFrame = frame
         }
         config.windowFrame = PersistedWindowFrame(rect: frame)
@@ -1432,12 +1468,16 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         return lastNormalFrame == .zero ? fallback?.cgRect ?? currentFrame : lastNormalFrame
     }
 
-    private func scheduleWindowFrameSave() {
+    private var isWindowEffectivelyFullScreen: Bool {
+        isWindowInFullScreen || window.styleMask.contains(.fullScreen)
+    }
+
+    private func scheduleWindowFrameSave(for frame: NSRect) {
         windowFrameSaveWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.windowFrameSaveWorkItem = nil
-            _ = self.saveWindowFrame()
+            _ = self.saveWindowFrame(capturedNormalFrame: frame)
         }
         windowFrameSaveWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
