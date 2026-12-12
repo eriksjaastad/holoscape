@@ -422,12 +422,19 @@ extension MainWindowController {
 
     func skinEngineDidDetectChange(in directory: URL) {
         pendingReloadWorkItem?.cancel()
-        let skinName = directory.lastPathComponent
+        let skinName = Self.skinName(forWatchedDirectory: directory)
         let item = DispatchWorkItem { [weak self] in
             self?.reloadSkin(named: skinName)
         }
         pendingReloadWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: item)
+    }
+
+    static func skinName(forWatchedDirectory directory: URL) -> String {
+        guard directory.pathExtension.lowercased() == "wamp" else {
+            return directory.lastPathComponent
+        }
+        return directory.deletingPathExtension().lastPathComponent
     }
 
     /// Pure helper: build the `SkinContext` the controller should hold

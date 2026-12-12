@@ -270,6 +270,33 @@ final class MainWindowComposerTests: XCTestCase {
         XCTAssertTrue(fixture.controller.window.firstResponder === fixture.controller.inputRecoveryButtonForTesting)
     }
 
+    func testClosingSearchRestoresRawTerminalFocus() throws {
+        let fixture = try makeFixture()
+        let channel = fixture.makeChannel(type: .agentDirect, label: "Raw")
+        fixture.controller.switchToChannel(channel.channelId)
+
+        let control = fixture.controller.composerModeControlForTesting
+        control.selectedSegment = 1
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        fixture.controller.presentSearch()
+        fixture.controller.searchBarDidClose(fixture.controller.searchBarForTesting)
+
+        XCTAssertTrue(fixture.controller.window.firstResponder === channel.contentView)
+    }
+
+    func testClosingSearchRestoresStoppedChannelRecoveryFocus() throws {
+        let fixture = try makeFixture()
+        let channel = fixture.makeChannel(type: .shell, label: "Stopped", state: .stale)
+        channel.recoveryActionOverride = .recreateBrokerSession
+        fixture.controller.switchToChannel(channel.channelId)
+        fixture.controller.presentSearch()
+        fixture.controller.searchBarDidClose(fixture.controller.searchBarForTesting)
+
+        XCTAssertTrue(
+            fixture.controller.window.firstResponder === fixture.controller.inputRecoveryButtonForTesting
+        )
+    }
+
     func testConnectingThenActiveStateRepairsOnlyRedirectedActiveChannelFocus() throws {
         let fixture = try makeFixture()
         let firstContent = FocusableView()

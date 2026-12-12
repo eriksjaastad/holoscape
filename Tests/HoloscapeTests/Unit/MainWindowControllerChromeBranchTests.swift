@@ -223,6 +223,37 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
         XCTAssertFalse(controller.shouldRouteSearchShortcut(eventWindow: nil))
     }
 
+    func testSearchReturnShortcutRequiresSearchFieldFocus() throws {
+        let controller = try makeController()
+
+        XCTAssertFalse(
+            controller.shouldRouteSearchShortcut(eventWindow: controller.window, keyCode: 36),
+            "Return must remain available to the composer when search does not own focus"
+        )
+
+        controller.presentSearch()
+
+        XCTAssertTrue(
+            controller.shouldRouteSearchShortcut(eventWindow: controller.window, keyCode: 36),
+            "Return must advance search when the search field owns focus"
+        )
+    }
+
+    func testWampWatcherNameDropsOnlyTheBundleExtension() {
+        XCTAssertEqual(
+            MainWindowController.skinName(
+                forWatchedDirectory: URL(fileURLWithPath: "/tmp/Example.wamp")
+            ),
+            "Example"
+        )
+        XCTAssertEqual(
+            MainWindowController.skinName(
+                forWatchedDirectory: URL(fileURLWithPath: "/tmp/Example")
+            ),
+            "Example"
+        )
+    }
+
     func testSearchBarCloseRouteClearsVisibleMatch() throws {
         let controller = try makeController()
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))

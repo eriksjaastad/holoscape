@@ -109,7 +109,7 @@ extension MainWindowController {
         }
     }
 
-    private func firstResponderBelongs(to view: NSView) -> Bool {
+    func firstResponderBelongs(to view: NSView) -> Bool {
         guard let responder = window.firstResponder else { return false }
         if responder === view { return true }
         if let responderView = responder as? NSView,
@@ -117,7 +117,8 @@ extension MainWindowController {
             return true
         }
         if let fieldEditor = responder as? NSTextView,
-           fieldEditor.delegate as AnyObject? === view {
+           let delegateView = fieldEditor.delegate as? NSView,
+           (delegateView === view || delegateView.isDescendant(of: view)) {
             return true
         }
         return false

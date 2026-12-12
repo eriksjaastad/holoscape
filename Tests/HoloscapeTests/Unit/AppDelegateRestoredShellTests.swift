@@ -44,6 +44,12 @@ final class AppDelegateRestoredShellTests: XCTestCase {
             Notification(name: NSWindow.didMoveNotification, object: controller.window)
         )
 
+        XCTAssertNotEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: expected),
+            "A live drag must not synchronously write durable geometry"
+        )
+        controller.flushWindowFrameSaveForTesting()
         XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: expected))
 
         let movedAgain = NSRect(x: 240, y: 180, width: 1100, height: 720)
@@ -55,6 +61,18 @@ final class AppDelegateRestoredShellTests: XCTestCase {
         )
 
         XCTAssertEqual(configService.load().windowFrame, PersistedWindowFrame(rect: movedAgain))
+    }
+
+    func testTerminationPreservesLastNormalGeometryWhileWindowIsFullScreen() throws {
+        let normalFrame = NSRect(x: 180, y: 220, width: 900, height: 650)
+        let persisted = MainWindowController.windowFrameForPersistence(
+            isFullScreen: true,
+            currentFrame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            lastNormalFrame: normalFrame,
+            fallback: nil
+        )
+
+        XCTAssertEqual(persisted, normalFrame)
     }
 
     func testMainWindowRestoresPersistedGeometryOnLaunch() throws {
