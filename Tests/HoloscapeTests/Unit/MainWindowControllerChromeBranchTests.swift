@@ -278,6 +278,15 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
             ),
             "ExampleDirectory.wamp"
         )
+        try FileManager.default.removeItem(at: bundleFile)
+        XCTAssertEqual(
+            MainWindowController.skinName(
+                forWatchedDirectory: bundleFile,
+                preferredName: "Example"
+            ),
+            "Example",
+            "A transiently missing bundle must retain the logical name captured at watch setup"
+        )
     }
 
     func testSearchBarCloseRouteClearsVisibleMatch() throws {

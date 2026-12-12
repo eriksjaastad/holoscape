@@ -161,9 +161,11 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     let skinEngine = SkinEngine()
     var currentFontBundle: SkinFontBundle = SkinFontBundle(fonts: [:], registeredURLs: [])
     var pendingReloadWorkItem: DispatchWorkItem?
+    var watchedSkinName: String?
     private var windowFrameSaveWorkItem: DispatchWorkItem?
     private var lastNormalWindowFrame: NSRect = .zero
     private var isWindowInFullScreen = false
+    private var reconstructedWindowDroppedFullScreenStyle = false
     var isReconstructingWindow = false
     private var windowReconstructionReleaseWorkItem: DispatchWorkItem?
     private let readerModeController = ReaderModeController()
@@ -227,6 +229,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     internal func beginWindowReconstruction() {
         windowReconstructionReleaseWorkItem?.cancel()
         windowReconstructionReleaseWorkItem = nil
+        reconstructedWindowDroppedFullScreenStyle = isWindowEffectivelyFullScreen
         isReconstructingWindow = true
     }
     internal func endWindowReconstruction() {
@@ -237,6 +240,9 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         }
         windowReconstructionReleaseWorkItem = item
         DispatchQueue.main.async(execute: item)
+    }
+    internal func finishWindowReconstructionForTesting() {
+        windowReconstructionReleaseWorkItem?.perform()
     }
     internal var inputResizeHandleForTesting: InputResizeHandleView { inputResizeHandle }
     internal var inputBoxForTesting: InputBoxView { inputBox }
@@ -1139,6 +1145,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     func windowDidMove(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         guard !isReconstructingWindow else { return }
+        reconcileFullScreenStateAfterWindowReconstruction()
         guard !isWindowEffectivelyFullScreen else { return }
         lastNormalWindowFrame = window.frame
         scheduleWindowFrameSave(for: window.frame)
@@ -1147,6 +1154,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     func windowDidResize(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         guard !isReconstructingWindow else { return }
+        reconcileFullScreenStateAfterWindowReconstruction()
         guard !isWindowEffectivelyFullScreen else { return }
         lastNormalWindowFrame = window.frame
         scheduleWindowFrameSave(for: window.frame)
@@ -1163,6 +1171,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         windowFrameSaveWorkItem?.cancel()
         windowFrameSaveWorkItem = nil
         isWindowInFullScreen = true
+        reconstructedWindowDroppedFullScreenStyle = false
         lastNormalWindowFrame = window.frame
     }
 
@@ -1173,6 +1182,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
     func windowDidExitFullScreen(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         isWindowInFullScreen = false
+        reconstructedWindowDroppedFullScreenStyle = false
         lastNormalWindowFrame = window.frame
         scheduleWindowFrameSave(for: window.frame)
         updateChromeZoomButtonLabel(isFullScreen: false)
@@ -1470,6 +1480,15 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
 
     private var isWindowEffectivelyFullScreen: Bool {
         isWindowInFullScreen || window.styleMask.contains(.fullScreen)
+    }
+
+    private func reconcileFullScreenStateAfterWindowReconstruction() {
+        guard reconstructedWindowDroppedFullScreenStyle,
+              isWindowInFullScreen,
+              !window.styleMask.contains(.fullScreen) else { return }
+        reconstructedWindowDroppedFullScreenStyle = false
+        isWindowInFullScreen = false
+        updateChromeZoomButtonLabel(isFullScreen: false)
     }
 
     private func scheduleWindowFrameSave(for frame: NSRect) {

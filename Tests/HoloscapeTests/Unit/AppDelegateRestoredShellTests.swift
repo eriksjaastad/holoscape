@@ -158,6 +158,7 @@ final class AppDelegateRestoredShellTests: XCTestCase {
 
         let oldWindow = controller.window
         let contentView = try XCTUnwrap(oldWindow.contentView)
+        controller.beginWindowReconstruction()
         let replacement = ShapedWindowController(
             environment: ["HOLOSCAPE_AMPLIFY_SHAPED_WINDOWS": "1"]
         ).reconstructWindow(
@@ -174,6 +175,7 @@ final class AppDelegateRestoredShellTests: XCTestCase {
         controller.window = replacement.newWindow
         controller.window.delegate = controller
         controller.window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: 900), display: false)
+        controller.endWindowReconstruction()
 
         let appDelegate = AppDelegate()
         appDelegate.windowControllerRef = controller
@@ -185,6 +187,50 @@ final class AppDelegateRestoredShellTests: XCTestCase {
             configService.load().windowFrame,
             PersistedWindowFrame(rect: normal),
             "Termination must use explicit full-screen state after reconstruction drops the style bit"
+        )
+    }
+
+    func testNormalMoveAfterFullScreenWindowReconstructionResumesGeometryPersistence() throws {
+        let configDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MainWindowGeometryPostFullScreenReconstructionTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: configDirectory) }
+
+        let configService = ConfigService(configDir: configDirectory)
+        let manager = ChannelManager(configService: configService)
+        let controller = MainWindowController(channelManager: manager, configService: configService)
+        controller.window.setFrame(NSRect(x: 180, y: 220, width: 900, height: 650), display: false)
+        controller.windowWillEnterFullScreen(
+            Notification(name: NSWindow.willEnterFullScreenNotification, object: controller.window)
+        )
+
+        let oldWindow = controller.window
+        let contentView = try XCTUnwrap(oldWindow.contentView)
+        controller.beginWindowReconstruction()
+        let replacement = ShapedWindowController(
+            environment: ["HOLOSCAPE_AMPLIFY_SHAPED_WINDOWS": "1"]
+        ).reconstructWindow(
+            currentWindow: oldWindow,
+            contentView: contentView,
+            targetShape: nil
+        )
+        controller.window = replacement.newWindow
+        controller.window.delegate = controller
+        controller.endWindowReconstruction()
+        controller.finishWindowReconstructionForTesting()
+
+        let moved = NSRect(x: 320, y: 210, width: 960, height: 700)
+        controller.window.setFrame(moved, display: false)
+        controller.windowDidMove(
+            Notification(name: NSWindow.didMoveNotification, object: controller.window)
+        )
+        controller.flushWindowFrameSaveForTesting()
+
+        XCTAssertEqual(
+            configService.load().windowFrame,
+            PersistedWindowFrame(rect: moved),
+            "A normal move after reconstruction must clear stale full-screen state"
         )
     }
 

@@ -413,18 +413,21 @@ extension MainWindowController {
                     )
                 }
             }
+            watchedSkinName = name
+            skinEngine.startWatching(skinName: name)
         } catch {
             NSLog("MainWindowController: reloadSkin('\(name)') failed: \(error) — keeping previous SkinContext")
         }
-
-        skinEngine.startWatching(skinName: name)
     }
 
     // MARK: - SkinEngineFileWatcherDelegate
 
     func skinEngineDidDetectChange(in directory: URL) {
         pendingReloadWorkItem?.cancel()
-        let skinName = Self.skinName(forWatchedDirectory: directory)
+        let skinName = Self.skinName(
+            forWatchedDirectory: directory,
+            preferredName: watchedSkinName
+        )
         let item = DispatchWorkItem { [weak self] in
             self?.reloadSkin(named: skinName)
         }
@@ -432,7 +435,11 @@ extension MainWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: item)
     }
 
-    static func skinName(forWatchedDirectory directory: URL) -> String {
+    static func skinName(
+        forWatchedDirectory directory: URL,
+        preferredName: String? = nil
+    ) -> String {
+        if let preferredName { return preferredName }
         guard directory.pathExtension.lowercased() == "wamp" else {
             return directory.lastPathComponent
         }
