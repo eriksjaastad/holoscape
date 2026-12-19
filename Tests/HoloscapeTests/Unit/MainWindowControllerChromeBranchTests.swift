@@ -23,6 +23,68 @@ final class MainWindowControllerChromeBranchTests: XCTestCase {
 
     // MARK: - Controller transitions
 
+    func testNumberShortcutsFollowPinnedChannelOrder() throws {
+        let controller = try makeController()
+        let manager = controller.channelManager
+        func create(_ name: String) -> UUID {
+            manager.createChannel(type: .shell, role: name, workingDirectory: nil) { id, type, label, _, _ in
+                MockChannelController(id: id, type: type, label: label, state: .active)
+            }.channelId
+        }
+        let a = create("A"), b = create("B"), c = create("C")
+        controller.refreshAllTabs()
+
+        func togglePin(_ id: UUID, action: String) throws {
+            let menu = try XCTUnwrap(controller.tabBarForTesting.contextMenu(forChannelWithId: id))
+            let item = try XCTUnwrap(menu.item(withTitle: action))
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+
+        func pressCommand(_ digit: String, keyCode: UInt16) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: controller.window.windowNumber, context: nil,
+                characters: digit, charactersIgnoringModifiers: digit, isARepeat: false, keyCode: keyCode
+            ))
+            NSApp.sendEvent(event)
+        }
+
+        func assertOrder(_ first: UUID, _ second: UUID, _ third: UUID) throws {
+            let order = [first, second, third]
+            let sidebar = controller.sidebarViewForTesting
+            let scroll = try XCTUnwrap(sidebar.subviews.compactMap { $0 as? NSScrollView }.first)
+            let stack = try XCTUnwrap(scroll.documentView?.subviews.compactMap { $0 as? NSStackView }.first)
+            XCTAssertEqual(stack.arrangedSubviews.compactMap { ($0 as? SidebarTabEntry)?.channelId }, order)
+            let tabs = controller.tabBarForTesting.subviews.compactMap { $0 as? NSScrollView }
+                .flatMap { $0.documentView?.subviews ?? [] }.compactMap { $0 as? TabButton }
+            XCTAssertEqual(tabs.sorted { $0.frame.minX < $1.frame.minX }.compactMap(\.channelId), order)
+
+            // Send through the window's local event monitor, not a test-only dispatch path.
+            controller.switchToChannel(second)
+            try pressCommand("9", keyCode: 25)
+            XCTAssertEqual(controller.activeChannelId, second, "Out-of-range Cmd+9 should not switch")
+            let keys: [(String, UInt16, UUID)] = [("1", 18, first), ("2", 19, second), ("3", 20, third)]
+            for (digit, code, expected) in keys {
+                try pressCommand(digit, keyCode: code)
+                XCTAssertEqual(controller.activeChannelId, expected, "Cmd+\(digit), order: \(order)")
+            }
+            XCTAssertEqual(manager.allChannels().map(\.channelId), [a, b, c])
+        }
+
+        XCTAssertFalse(controller.sidebarContainerForTesting.isHidden)
+        try assertOrder(a, b, c)
+        try togglePin(c, action: "Pin")
+        try assertOrder(c, a, b)
+        controller.sidebarExpanded = false
+        controller.applySidebarState(animated: false)
+        XCTAssertFalse(controller.tabBarForTesting.isHidden)
+        try assertOrder(c, a, b)
+        try togglePin(b, action: "Pin")
+        try assertOrder(c, b, a)
+        try togglePin(c, action: "Unpin")
+        try assertOrder(b, a, c)
+    }
+
     func testSwitchToChannelPublishesDurableActiveStateToSharedReactiveSnapshot() throws {
         let controller = try makeController()
         let channel = controller.channelManager.createChannel(
