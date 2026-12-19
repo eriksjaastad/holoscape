@@ -913,7 +913,7 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
                 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
             ]
             guard let position = digitKeyCodes[event.keyCode] else { return event }
-            let channels = self.channelManager.allChannels()
+            let channels = self.channelsInTabOrder()
             if position <= channels.count {
                 self.switchToChannel(channels[position - 1].channelId)
                 return nil
@@ -1526,14 +1526,19 @@ class MainWindowController: NSObject, NSWindowDelegate, @preconcurrency NSSplitV
         refreshAllTabsNow()
     }
 
-    func refreshAllTabsNow() {
+    /// Pinning changes visible positions, not the registry's creation order.
+    private func channelsInTabOrder() -> [any ChannelController] {
         let channels = channelManager.allChannels()
-        // Sort: pinned first (by pinnedAt), then unpinned
-        let pinned = channels.filter { channelManager.pinnedChannelIds.contains($0.channelId) }
-            .sorted { (channelManager.pinnedTimestamps[$0.channelId] ?? .distantPast) < (channelManager.pinnedTimestamps[$1.channelId] ?? .distantPast) }
-        let unpinned = channels.filter { !channelManager.pinnedChannelIds.contains($0.channelId) }
-        let sorted = pinned + unpinned
+        let pinnedIds = channelManager.pinnedChannelIds
+        guard !pinnedIds.isEmpty else { return channels }
+        let timestamps = channelManager.pinnedTimestamps
+        let pinned = channels.filter { pinnedIds.contains($0.channelId) }
+            .sorted { (timestamps[$0.channelId] ?? .distantPast) < (timestamps[$1.channelId] ?? .distantPast) }
+        return pinned + channels.filter { !pinnedIds.contains($0.channelId) }
+    }
 
+    func refreshAllTabsNow() {
+        let sorted = channelsInTabOrder()
         let resolvedLabels = ChannelDisplayLabelResolver.labels(for: sorted)
         let notifications = apiServer?.channelNotifications ?? [:]
         let staleThreshold = (configService.load().tabStaleThresholdMinutes ?? 45) * 60
