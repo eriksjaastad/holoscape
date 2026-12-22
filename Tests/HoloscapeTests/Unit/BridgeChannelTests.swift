@@ -213,7 +213,7 @@ final class BridgeChannelTests: XCTestCase {
             id, _, label, instanceNumber, _ in
             AgentChannelController(
                 id: id, authType: .oauth, workingDirectory: nil, userLabel: label,
-                instanceNumber: instanceNumber, command: "", terminal: directTerminal
+                instanceNumber: instanceNumber, command: " \t ", terminal: directTerminal
             )
         }
         let api = channelManager.createChannel(type: .agentAPI, role: "API", workingDirectory: nil) {
@@ -266,7 +266,8 @@ final class BridgeChannelTests: XCTestCase {
         let accepted = [
             "claude", "/opt/homebrew/bin/claude", "~/bin/claude", "claude --resume",
             "exec claude", "env claude", "env ROLE=test claude --continue",
-            "'~/bin/claude' --resume", "codex sandbox /bin/sh",
+            "env -u ANTHROPIC_API_KEY claude --resume", "env -- /opt/homebrew/bin/claude",
+            "'~/bin/claude' --resume", "./node_modules/.bin/claude --resume", "codex resume",
         ]
         let rejected = [
             "", "/bin/zsh", "bash", "claude mcp serve", "claude --print status",
@@ -274,6 +275,9 @@ final class BridgeChannelTests: XCTestCase {
             "/bin/sh||/opt/homebrew/bin/claude", "sh>/tmp/claude", "claude/",
             "--help/claude", "-o/claude", "\u{000B}claude", "\u{00A0}claude",
             "/bin/sh\0/claude", "\"/bin/sh\" -l", "${SHELL:-/bin/sh} -l",
+            "env /tmp/NAME=/bin/claude /bin/sh -i", "codex sandbox /bin/sh",
+            "codex -- sandbox /bin/sh", "claude --model sonnet mcp serve",
+            "claude --model sonnet --print status",
         ]
 
         for command in accepted {
@@ -295,5 +299,25 @@ final class BridgeChannelTests: XCTestCase {
         XCTAssertTrue(SessionProfile.isBridgeEligibleAgentLaunch(
             command: "/usr/bin/env", arguments: ["claude"]
         ))
+    }
+
+    @MainActor
+    func testFreshReplacementRecomputesEligibilityFromTheProcessItLaunches() {
+        let shell = AgentChannelController(
+            id: UUID(), authType: .oauth, workingDirectory: nil, userLabel: "Saved agent",
+            instanceNumber: nil, command: "/bin/sh", bridgeDeliveryEligible: true,
+            terminal: MockTerminalProcess()
+        )
+        let agent = AgentChannelController(
+            id: UUID(), authType: .oauth, workingDirectory: nil, userLabel: "Saved shell",
+            instanceNumber: nil, command: "claude", bridgeDeliveryEligible: false,
+            terminal: MockTerminalProcess()
+        )
+
+        shell.activate()
+        agent.activate()
+
+        XCTAssertFalse(shell.isBridgeDeliveryEligible)
+        XCTAssertTrue(agent.isBridgeDeliveryEligible)
     }
 }

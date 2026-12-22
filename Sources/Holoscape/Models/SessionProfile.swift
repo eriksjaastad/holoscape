@@ -58,15 +58,34 @@ struct SessionProfile: Codable, Equatable, Sendable {
     }
 
     private static func isBridgeEligibleAgentCommand(_ command: String, defaultCommand: String?) -> Bool {
-        let source = command.isEmpty ? defaultCommand : command
+        let trimmingCharacters = defaultCommand == nil
+            ? CharacterSet(charactersIn: " \t\n\r")
+            : CharacterSet.whitespacesAndNewlines
+        let trimmed = command.trimmingCharacters(in: trimmingCharacters)
+        let source = trimmed.isEmpty ? defaultCommand : trimmed
         guard let source, let tokens = strictShellTokens(source), !tokens.isEmpty else { return false }
         var remaining = tokens
         if remaining.first == "exec" { remaining.removeFirst() }
         guard !remaining.isEmpty else { return false }
         if URL(fileURLWithPath: remaining[0]).lastPathComponent.lowercased() == "env" {
             remaining.removeFirst()
-            while let first = remaining.first, isEnvironmentAssignment(first) {
-                remaining.removeFirst()
+            while let first = remaining.first {
+                if isEnvironmentAssignment(first) {
+                    remaining.removeFirst()
+                } else if first.contains("=") {
+                    return false
+                } else if first == "--" || first == "-i" || first == "--ignore-environment" {
+                    remaining.removeFirst()
+                } else if first == "-u" || first == "--unset" {
+                    guard remaining.count > 1 else { return false }
+                    remaining.removeFirst(2)
+                } else if first.hasPrefix("--unset=") {
+                    remaining.removeFirst()
+                } else if first.hasPrefix("-") {
+                    return false
+                } else {
+                    break
+                }
             }
         }
         guard let executable = remaining.first else { return false }
@@ -80,12 +99,20 @@ struct SessionProfile: Codable, Equatable, Sendable {
               !executable.contains("\0") else { return false }
         let basename = URL(fileURLWithPath: executable).lastPathComponent.lowercased()
         guard supportedBridgeAgentExecutables.contains(basename) else { return false }
-        if executable.contains("/"), !executable.hasPrefix("/"), !executable.hasPrefix("~/") {
+        if executable.contains("/"),
+           !executable.hasPrefix("/"),
+           !executable.hasPrefix("~/"),
+           !executable.hasPrefix("./"),
+           !executable.hasPrefix("../") {
             return false
         }
         guard !arguments.contains(where: { $0.contains("\0") }) else { return false }
-        if basename == "claude", let first = arguments.first?.lowercased(),
-           first == "mcp" || first == "--print" || first == "-p" {
+        let loweredArguments = arguments.map { $0.lowercased() }
+        if basename.hasPrefix("claude"),
+           loweredArguments.contains(where: { $0 == "mcp" || $0 == "--print" || $0 == "-p" }) {
+            return false
+        }
+        if basename.hasPrefix("codex"), loweredArguments.contains("sandbox") {
             return false
         }
         return true

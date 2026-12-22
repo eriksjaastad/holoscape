@@ -27,7 +27,7 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
     private let userLabel: String?
     private(set) var customDisplayLabel: String?
     private let command: String
-    let isBridgeDeliveryEligible: Bool
+    private(set) var isBridgeDeliveryEligible: Bool
     private var detectedRole: String?
     let instanceNumber: Int?
     private let useRawLabel: Bool
@@ -369,6 +369,12 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
         }
 
         let launch = Self.launchInvocation(for: command)
+        if terminal.brokerOwnedSessionID == nil {
+            isBridgeDeliveryEligible = SessionProfile.isBridgeEligibleAgentLaunch(
+                command: launch.executable,
+                arguments: launch.args
+            )
+        }
 
         terminal.setOutputHandler { [weak self] in
             guard let self else { return }
