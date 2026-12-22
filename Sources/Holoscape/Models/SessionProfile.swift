@@ -38,11 +38,41 @@ struct SessionProfile: Codable, Equatable, Sendable {
     static func isBridgeEligibleSSHAgentCommand(_ command: String) -> Bool {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              !trimmed.contains(where: { $0.isWhitespace }) else {
+              !trimmed.contains(where: { $0.isWhitespace }),
+              trimmed.unicodeScalars.allSatisfy({ bridgeExecutablePathCharacters.contains($0) }) else {
             return false
         }
 
         let expanded = (trimmed as NSString).expandingTildeInPath
         return URL(fileURLWithPath: expanded).lastPathComponent == "claude"
     }
+
+    static func isBridgeEligibleDirectAgentCommand(_ command: String) -> Bool {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { shellControlCharacters.contains($0) }) else {
+            return false
+        }
+
+        var words = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if words.first == "exec" { words.removeFirst() }
+        if words.first.map({ URL(fileURLWithPath: $0).lastPathComponent }) == "env" {
+            words.removeFirst()
+            while let first = words.first,
+                  first.hasPrefix("-") || first.contains("=") {
+                words.removeFirst()
+            }
+        }
+        guard let executable = words.first else { return false }
+        if executable.lowercased().contains("$shell") { return false }
+        return !knownShellExecutables.contains(URL(fileURLWithPath: executable).lastPathComponent.lowercased())
+    }
+
+    private static let bridgeExecutablePathCharacters = CharacterSet.alphanumerics.union(
+        CharacterSet(charactersIn: "/._-+@~")
+    )
+    private static let shellControlCharacters = CharacterSet(charactersIn: ";|&<>`\n\r")
+    private static let knownShellExecutables: Set<String> = [
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh",
+    ]
 }

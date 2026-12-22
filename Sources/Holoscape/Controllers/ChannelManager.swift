@@ -459,7 +459,10 @@ class ChannelManager {
         allChannels().filter { channel in
             guard channel.state == .active else { return false }
             switch channel.channelType {
-            case .agentDirect, .agentAPI, .mcp:
+            case .agentDirect, .agentAPI:
+                guard let agent = channel as? AgentChannelController else { return true }
+                return SessionProfile.isBridgeEligibleDirectAgentCommand(agent.persistedCommand)
+            case .mcp:
                 return true
             case .ssh:
                 guard let ssh = channel as? SSHChannelController else { return false }

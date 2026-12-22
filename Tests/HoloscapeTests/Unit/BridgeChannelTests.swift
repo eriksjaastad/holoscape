@@ -53,7 +53,7 @@ final class BridgeChannelTests: XCTestCase {
         let profile = SessionProfile(
             label: "Claude",
             connection: .ssh,
-            command: "/bin/zsh",
+            command: "exec ${SHELL:-/bin/zsh} -l",
             directory: "~",
             host: "mini.local",
             user: "erik"
@@ -110,6 +110,68 @@ final class BridgeChannelTests: XCTestCase {
         XCTAssertEqual(result, true)
         XCTAssertEqual(terminal.sentBytes, [Array("status\n".utf8)])
         XCTAssertEqual(bridge.commandHistory.count, 1)
+    }
+
+    @MainActor
+    func testBridgeRejectsCompoundSSHCommandEndingInClaude() {
+        let channelManager = ChannelManager(configService: ConfigService())
+        let terminal = MockTerminalProcess()
+        let profile = SessionProfile(
+            label: "Remote shell",
+            connection: .ssh,
+            command: "/bin/sh||/opt/homebrew/bin/claude",
+            directory: "~",
+            host: "mini.local",
+            user: "erik"
+        )
+        let ssh = channelManager.createChannel(type: .ssh, role: profile.label, workingDirectory: nil) {
+            id, _, _, instanceNumber, _ in
+            SSHChannelController(
+                id: id,
+                profile: profile,
+                instanceNumber: instanceNumber,
+                terminal: terminal
+            )
+        }
+        ssh.activate()
+        let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+        var result: Bool?
+
+        bridge.submitInput("status") { result = $0 }
+
+        XCTAssertEqual(result, false)
+        XCTAssertTrue(terminal.sentBytes.isEmpty)
+        XCTAssertEqual(bridge.commandHistory.count, 0)
+    }
+
+    @MainActor
+    func testBridgeRejectsLocalShellMisclassifiedAsDirectAgent() {
+        let channelManager = ChannelManager(configService: ConfigService())
+        let terminal = MockTerminalProcess()
+        let channel = channelManager.createChannel(
+            type: .agentDirect,
+            role: "Local shell",
+            workingDirectory: nil
+        ) { id, _, label, instanceNumber, _ in
+            AgentChannelController(
+                id: id,
+                authType: .oauth,
+                workingDirectory: nil,
+                userLabel: label,
+                instanceNumber: instanceNumber,
+                command: "/bin/sh",
+                terminal: terminal
+            )
+        }
+        channel.activate()
+        let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+        var result: Bool?
+
+        bridge.submitInput("status") { result = $0 }
+
+        XCTAssertEqual(result, false)
+        XCTAssertTrue(terminal.sentBytes.isEmpty)
+        XCTAssertEqual(bridge.commandHistory.count, 0)
     }
 
     @MainActor
@@ -170,6 +232,7 @@ final class BridgeChannelTests: XCTestCase {
         let rejected = [
             "", "/bin/zsh", "bash", "claude mcp serve", "claude --print status",
             "codex sandbox /bin/sh", "env claude", "exec claude", "claude; /bin/sh",
+            "/bin/sh||/opt/homebrew/bin/claude", "sh>/tmp/claude",
         ]
 
         for command in accepted {
