@@ -456,8 +456,18 @@ class ChannelManager {
 
     /// Return all active agent channels (for bridge broadcasting).
     func agentChannels() -> [any ChannelController] {
-        let agentTypes: Set<ChannelType> = [.agentDirect, .agentAPI, .ssh, .mcp]
-        return allChannels().filter { agentTypes.contains($0.channelType) && $0.state == .active }
+        allChannels().filter { channel in
+            guard channel.state == .active else { return false }
+            switch channel.channelType {
+            case .agentDirect, .agentAPI, .mcp:
+                return true
+            case .ssh:
+                guard let ssh = channel as? SSHChannelController else { return false }
+                return SessionProfile.isBridgeEligibleSSHAgentCommand(ssh.profile.command)
+            case .shell, .groupChat, .bridge:
+                return false
+            }
+        }
     }
 
     /// Move an unread channel's tab to the leftmost/topmost position.

@@ -31,4 +31,18 @@ struct SessionProfile: Codable, Equatable, Sendable {
         }
         return copy
     }
+
+    /// Bridge input is terminal text, so SSH is eligible only when its profile
+    /// launches the interactive Claude executable directly. Any shell syntax,
+    /// arguments, prompt, or subcommand is excluded rather than guessed safe.
+    static func isBridgeEligibleSSHAgentCommand(_ command: String) -> Bool {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: { $0.isWhitespace }) else {
+            return false
+        }
+
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        return URL(fileURLWithPath: expanded).lastPathComponent == "claude"
+    }
 }

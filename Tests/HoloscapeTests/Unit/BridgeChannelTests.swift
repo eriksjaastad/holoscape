@@ -47,18 +47,136 @@ final class BridgeChannelTests: XCTestCase {
     }
 
     @MainActor
-    func testAgentChannelsFilterExcludesShellAndBridge() {
-        let configService = ConfigService()
-        let channelManager = ChannelManager(configService: configService)
-
-        // Create a shell channel — should NOT be in agentChannels
-        let shell = channelManager.createChannel(type: .shell, role: "Shell", workingDirectory: nil) { id, _, _, num, _ in
-            ShellChannelController(id: id, instanceNumber: num)
+    func testBridgeRejectsOrdinarySSHLoginShellRegardlessOfAgentLikeLabel() {
+        let channelManager = ChannelManager(configService: ConfigService())
+        let terminal = MockTerminalProcess()
+        let profile = SessionProfile(
+            label: "Claude",
+            connection: .ssh,
+            command: "/bin/zsh",
+            directory: "~",
+            host: "mini.local",
+            user: "erik"
+        )
+        let ssh = channelManager.createChannel(type: .ssh, role: profile.label, workingDirectory: nil) {
+            id, _, _, instanceNumber, _ in
+            SSHChannelController(
+                id: id,
+                profile: profile,
+                instanceNumber: instanceNumber,
+                terminal: terminal
+            )
         }
-        // Don't activate — agentChannels checks state == .active
-        _ = shell
+        ssh.activate()
+        ssh.setCustomDisplayLabel("Claude Architect")
+        let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+        var result: Bool?
 
-        let agents = channelManager.agentChannels()
-        XCTAssertTrue(agents.isEmpty, "Shell channels should not be in agentChannels")
+        bridge.submitInput("status") { result = $0 }
+
+        XCTAssertEqual(result, false)
+        XCTAssertTrue(terminal.sentBytes.isEmpty)
+        XCTAssertEqual(bridge.commandHistory.count, 0)
+        XCTAssertTrue(bridge.lastLines(10).joined(separator: "\n").contains("No active agent channels"))
+    }
+
+    @MainActor
+    func testBridgeSubmitsExactlyOnceToExplicitSSHClaudeLaunch() {
+        let channelManager = ChannelManager(configService: ConfigService())
+        let terminal = MockTerminalProcess()
+        let profile = SessionProfile(
+            label: "Remote agent",
+            connection: .ssh,
+            command: "claude",
+            directory: "~/projects/holoscape",
+            host: "mini.local",
+            user: "erik"
+        )
+        let ssh = channelManager.createChannel(type: .ssh, role: profile.label, workingDirectory: nil) {
+            id, _, _, instanceNumber, _ in
+            SSHChannelController(
+                id: id,
+                profile: profile,
+                instanceNumber: instanceNumber,
+                terminal: terminal
+            )
+        }
+        ssh.activate()
+        let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+        var result: Bool?
+
+        bridge.submitInput("status") { result = $0 }
+
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(terminal.sentBytes, [Array("status\n".utf8)])
+        XCTAssertEqual(bridge.commandHistory.count, 1)
+    }
+
+    @MainActor
+    func testBridgeRetainsDirectAPIAndMCPDeliveryWhileExcludingOtherTypes() {
+        let channelManager = ChannelManager(configService: ConfigService())
+        var included: [MockChannelController] = []
+        for type in [ChannelType.agentDirect, .agentAPI, .mcp] {
+            let channel = channelManager.createChannel(type: type, role: type.rawValue, workingDirectory: nil) {
+                id, type, label, instanceNumber, _ in
+                MockChannelController(
+                    id: id,
+                    type: type,
+                    label: label,
+                    instanceNumber: instanceNumber,
+                    state: .active
+                )
+            } as! MockChannelController
+            included.append(channel)
+        }
+        for type in [ChannelType.shell, .groupChat, .bridge] {
+            _ = channelManager.createChannel(type: type, role: type.rawValue, workingDirectory: nil) {
+                id, type, label, instanceNumber, _ in
+                MockChannelController(
+                    id: id,
+                    type: type,
+                    label: label,
+                    instanceNumber: instanceNumber,
+                    state: .active
+                )
+            }
+        }
+        let disconnected = channelManager.createChannel(
+            type: .agentDirect,
+            role: "Disconnected",
+            workingDirectory: nil
+        ) { id, type, label, instanceNumber, _ in
+            MockChannelController(
+                id: id,
+                type: type,
+                label: label,
+                instanceNumber: instanceNumber,
+                state: .disconnected
+            )
+        } as! MockChannelController
+        let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+        var result: Bool?
+
+        bridge.submitInput("status") { result = $0 }
+        included.forEach { $0.finishSubmission(succeeded: true) }
+
+        XCTAssertEqual(result, true)
+        XCTAssertTrue(included.allSatisfy { $0.sentInputs == ["status"] })
+        XCTAssertTrue(disconnected.sentInputs.isEmpty)
+    }
+
+    func testSSHBridgeEligibilityRequiresAnUnadornedClaudeExecutable() {
+        let accepted = ["claude", "/opt/homebrew/bin/claude", "~/bin/claude"]
+        let rejected = [
+            "", "/bin/zsh", "bash", "claude mcp serve", "claude --print status",
+            "codex sandbox /bin/sh", "env claude", "exec claude", "claude; /bin/sh",
+        ]
+
+        for command in accepted {
+            XCTAssertTrue(SessionProfile.isBridgeEligibleSSHAgentCommand(command), command)
+        }
+        for command in rejected {
+            XCTAssertFalse(SessionProfile.isBridgeEligibleSSHAgentCommand(command), command)
+        }
     }
 }
