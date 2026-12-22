@@ -460,8 +460,8 @@ class ChannelManager {
             guard channel.state == .active else { return false }
             switch channel.channelType {
             case .agentDirect, .agentAPI:
-                guard let agent = channel as? AgentChannelController else { return true }
-                return SessionProfile.isBridgeEligibleDirectAgentCommand(agent.persistedCommand)
+                guard let agent = channel as? AgentChannelController else { return false }
+                return agent.isBridgeDeliveryEligible
             case .mcp:
                 return true
             case .ssh:
@@ -825,6 +825,12 @@ class ChannelManager {
         }
         if record.arguments.isEmpty {
             return record.command
+        }
+        if ["/bin/zsh", "/bin/bash", "/bin/sh"].contains(record.command),
+           record.arguments.count == 2,
+           record.arguments[0] == "-lc",
+           record.arguments[1].hasPrefix("exec ") {
+            return String(record.arguments[1].dropFirst(5))
         }
         return ([record.command] + record.arguments).map(shellEscaped).joined(separator: " ")
     }

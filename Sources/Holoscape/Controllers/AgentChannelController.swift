@@ -27,6 +27,7 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
     private let userLabel: String?
     private(set) var customDisplayLabel: String?
     private let command: String
+    let isBridgeDeliveryEligible: Bool
     private var detectedRole: String?
     let instanceNumber: Int?
     private let useRawLabel: Bool
@@ -187,6 +188,7 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
         instanceNumber: Int?,
         useRawLabel: Bool = false,
         command: String = "claude",
+        bridgeDeliveryEligible: Bool? = nil,
         existingBrokerSessionID: BrokerSessionID? = nil,
         pendingExitedOutputRetirement: BrokerExitedOutputRetirement? = nil,
         restoredStaleBrokerSessionID: BrokerSessionID? = nil,
@@ -222,6 +224,7 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
             instanceNumber: instanceNumber,
             useRawLabel: useRawLabel,
             command: command,
+            bridgeDeliveryEligible: bridgeDeliveryEligible,
             terminal: terminal,
             brokerSessionCoordinator: nil,
             restoredStaleBrokerSessionID: restoredStaleBrokerSessionID,
@@ -237,6 +240,7 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
         instanceNumber: Int?,
         useRawLabel: Bool = false,
         command: String = "claude",
+        bridgeDeliveryEligible: Bool? = nil,
         terminal: TerminalProcess? = nil,
         brokerSessionCoordinator: (any BrokerSessionCoordinating)? = nil,
         restoredStaleBrokerSessionID: BrokerSessionID? = nil,
@@ -256,6 +260,8 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
         self.workingDirectory = workingDirectory
         self.userLabel = userLabel
         self.command = command
+        self.isBridgeDeliveryEligible = bridgeDeliveryEligible
+            ?? SessionProfile.isBridgeEligibleDirectAgentCommand(command)
         self.instanceNumber = instanceNumber
         self.useRawLabel = useRawLabel
         self.terminal = terminal ?? HoloscapeTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
