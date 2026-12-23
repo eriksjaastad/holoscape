@@ -200,6 +200,7 @@ final class BridgeChannelTests: XCTestCase {
                         "codex --enable=shell_tool sandbox /bin/sh", "codex --disable=shell_tool sandbox",
                         "codex -psandbox exec test", "codex --enable shell_tool exec", "codex --profile=sandbox review",
                         "codex exec --", "codex e --", "codex -- sandbox /bin/sh",
+                        "codex first -- second", "codex resume abc first -- second",
                         "codex --image=one.png exec", "codex -i one.png --no-alt-screen exec",
                         "codex --unknown value sandbox /bin/sh", "codex --enable", "claude --add-dir",
                         "claude mcp serve --", "claude --add-dir src --continue mcp serve", "claude --add-dir=src mcp serve",
@@ -232,13 +233,15 @@ final class BridgeChannelTests: XCTestCase {
                         "gemini --sandbox=false -i test", "openclaw tui", "openclaw attach",
                         "openclaw attach --session main", "openclaw --profile gateway tui --local", "openclaw resume --handoff payload",
                         "ollama run llama3.2", "ollama --think=false run llama3.2",
-                        "ollama --think=high run llama3.2", "ollama run llama3.2 --verbose=false", "clawed", "clawed-cli"] {
+                        "ollama --think=high run llama3.2", "ollama run llama3.2 --verbose=false",
+                        "ollama run -- llama3.2", "clawed", "clawed-cli"] {
             assertBridgeDelivery(command, eligible: true)
         }
         for command in ["gemini -p test", "gemini --prompt test", "gemini --prompt=test", "gemini --acp",
                         "gemini --experimental-acp", "gemini mcp list", "openclaw gateway run", "openclaw status",
                         "openclaw attach --print-config", "openclaw attach --executable /bin/sh",
-                        "ollama serve", "ollama list", "ollama run", "ollama run llama3.2 hello"] {
+                        "ollama serve", "ollama list", "ollama run", "ollama run llama3.2 hello",
+                        "ollama run llama3.2 -- hello"] {
             assertBridgeDelivery(command, eligible: false)
         }
     }

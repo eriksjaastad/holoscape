@@ -88,9 +88,11 @@ struct SessionProfile: Codable, Equatable, Sendable {
             guard let parsed = codexOptions.parse(words) else { return false }
             let args = parsed.positionals
             let trailingCount = parsed.trailingPrompt?.count ?? 0
-            if args.first == "resume" || args.first == "fork" { return args.count <= 3 && trailingCount <= 1 }
+            if args.first == "resume" || args.first == "fork" {
+                return trailingCount <= 1 && args.count + trailingCount <= 3
+            }
             if codexNoninteractiveCommands.contains(args.first ?? "") { return false }
-            if parsed.trailingPrompt != nil { return args.count <= 1 && trailingCount <= 1 }
+            if parsed.trailingPrompt != nil { return trailingCount <= 1 && args.count + trailingCount <= 1 }
             return args.count <= 1 && !codexNoninteractiveCommands.contains(args.first ?? "")
         case "gemini":
             guard let args = geminiOptions.parse(words)?.positionals else { return false }
@@ -102,7 +104,8 @@ struct SessionProfile: Codable, Equatable, Sendable {
             return words.isEmpty || words.elementsEqual(["tui"])
         case "ollama":
             // A prompt after the model makes `run` a one-shot request.
-            guard let args = ollamaOptions.parse(words)?.positionals else { return false }
+            guard let parsed = ollamaOptions.parse(words) else { return false }
+            let args = parsed.positionals + (parsed.trailingPrompt ?? [])
             return args.count == 2 && args[0] == "run" && !args[1].isEmpty
         default:
             return false
