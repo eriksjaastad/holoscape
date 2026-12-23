@@ -176,10 +176,68 @@ final class BridgeChannelTests: XCTestCase {
 
     @MainActor
     func testBridgeRejectsShellExpansionAcrossTerminalAgentChannels() {
+        for command in ["env -u {TEST,/usr/bin/printf,-s} claude", "claude \"$SHELL\"",
+                        "claude 'unclosed", "claude --name a\0b", "/bin/sh\0/claude", "$BIN/claude",
+                        "'/bin/claude", "/bin/sh||/opt/claude", "claude --name ${(@s: :)ROLE}"] {
+            assertBridgeDelivery(command, eligible: false)
+        }
+    }
+
+    @MainActor
+    func testBridgeParsesOptionArityBeforeSelectingInteractiveMode() {
+        for command in ["codex --profile sandbox", "codex --profile=sandbox", "codex -psandbox",
+                        "codex --enable shell_tool resume --last", "codex --disable=shell_tool",
+                        "codex --disable shell_tool --enable=shell_tool", "codex -p sandbox",
+                        "claude --name=mcp", "claude --resume mcp", "claude --add-dir src mcp --continue",
+                        "claude --allowed-tools Read mcp --resume", "claude --model sonnet --continue",
+                        "claude --add-dir=mcp --continue", "claude --name '$HOME'", "claude --name \\$HOME"] {
+            assertBridgeDelivery(command, eligible: true)
+        }
+        for command in ["codex --enable shell_tool sandbox /bin/sh", "codex --disable shell_tool sandbox /bin/sh",
+                        "codex --enable=shell_tool sandbox /bin/sh", "codex --disable=shell_tool sandbox",
+                        "codex -psandbox exec test", "codex --enable shell_tool exec", "codex --profile=sandbox review",
+                        "codex --unknown value sandbox /bin/sh", "codex --enable", "claude --add-dir",
+                        "claude --add-dir src --continue mcp serve", "claude --add-dir=src mcp serve",
+                        "claude --allowed-tools=Read mcp serve", "claude mcp serve", "claude -ptext"] {
+            assertBridgeDelivery(command, eligible: false)
+        }
+    }
+
+    @MainActor
+    func testBridgeRespectsEnvironmentWrapperBoundaries() {
+        for command in ["env -C / claude", "env -P /opt/homebrew/bin claude", "env -iuTEST /opt/homebrew/bin/claude",
+                        "env - /opt/homebrew/bin/claude", "ROLE=test exec claude", "env -iC/ -P/bin ./bin/claude",
+                        "env -- ROLE=test claude", "env -uTEST claude", "env --unset=TEST bin/claude",
+                        "env --chdir=/ claude", "env --chdir / --unset TEST claude", "exec env -i -u TEST claude"] {
+            assertBridgeDelivery(command, eligible: true)
+        }
+        for command in ["env -- -i claude", "env ROLE=test -i claude", "env -C claude", "env -P '' claude",
+                        "env -iu=TEST claude", "env -u\u{301}TEST claude", "env -\u{301}/bin/claude",
+                        "env --unset=\u{301}TEST claude", "env -S 'sh -c' claude", "exec exec claude",
+                        "env --chdir= claude", "env -C -- claude", "env -P -i claude",
+                        "env -C claude /bin/sh", "env -uclaude /bin/sh", "env -P /bin/claude /bin/sh"] {
+            assertBridgeDelivery(command, eligible: false)
+        }
+    }
+
+    @MainActor
+    func testBridgeRequiresInteractiveEntryPointsForOtherAgents() {
+        for command in ["gemini -i test", "gemini --prompt-interactive=test", "openclaw tui",
+                        "openclaw --profile gateway tui --local", "ollama run llama3.2", "clawed", "clawed-cli"] {
+            assertBridgeDelivery(command, eligible: true)
+        }
+        for command in ["gemini -p test", "gemini --prompt test", "gemini --prompt=test", "gemini --acp",
+                        "gemini --experimental-acp", "gemini mcp list", "openclaw gateway run", "openclaw status",
+                        "ollama serve", "ollama list", "ollama run", "ollama run llama3.2 hello"] {
+            assertBridgeDelivery(command, eligible: false)
+        }
+    }
+
+    @MainActor
+    private func assertBridgeDelivery(_ command: String, eligible: Bool) {
         for type in [ChannelType.ssh, .agentDirect, .agentAPI] {
             let channelManager = ChannelManager(configService: ConfigService())
             let terminal = MockTerminalProcess()
-            let command = "env -u {TEST,/usr/bin/printf,-s} claude"
             let channel: any ChannelController
             switch type {
             case .ssh:
@@ -216,9 +274,13 @@ final class BridgeChannelTests: XCTestCase {
 
             bridge.submitInput("status") { result = $0 }
 
-            XCTAssertEqual(result, false, type.rawValue)
-            XCTAssertTrue(terminal.sentBytes.isEmpty, type.rawValue)
-            XCTAssertEqual(bridge.commandHistory.count, 0, type.rawValue)
+            let context = "\(type.rawValue) \(command.debugDescription)"
+            XCTAssertEqual(result, eligible, context)
+            XCTAssertEqual(terminal.sentBytes, eligible ? [Array("status\n".utf8)] : [], context)
+            XCTAssertEqual(bridge.commandHistory.count, eligible ? 1 : 0, context)
+            if !eligible {
+                XCTAssertTrue(bridge.lastLines(10).joined().contains("No active agent channels"), context)
+            }
         }
     }
 
@@ -365,6 +427,13 @@ final class BridgeChannelTests: XCTestCase {
     }
 
     func testBrokerLaunchEligibilityUsesActualExecutableAndKnownGeneratedWrapper() {
+        for (executable, arguments) in [
+            ("/usr/bin/env", ["'claude'"]), ("/usr/bin/env", ["claude --resume"]),
+            ("/bin/bash", ["-lc", "exec claude --resume"]), ("/bin/zsh", ["-lc", "exec claude --resume "]),
+            ("/bin/zsh", ["-lc", "exec  claude --resume"]), ("/bin/zsh", ["-lc", "exec claude"]),
+        ] {
+            XCTAssertFalse(SessionProfile.isBridgeEligibleAgentLaunch(command: executable, arguments: arguments))
+        }
         XCTAssertFalse(SessionProfile.isBridgeEligibleAgentLaunch(command: "/bin/sh", arguments: []))
         XCTAssertFalse(SessionProfile.isBridgeEligibleAgentLaunch(
             command: "/bin/zsh", arguments: ["-lc", "exec /bin/sh -l"]

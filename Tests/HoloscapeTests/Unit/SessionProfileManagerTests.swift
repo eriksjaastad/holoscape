@@ -99,6 +99,36 @@ final class SessionProfileManagerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: sentinel.path))
     }
 
+    @MainActor
+    func testSSHAndDiscoveryKeepApostrophesInsideOneDirectoryWord() async throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: workspace) }
+        let service = ProjectDiscoveryService(configService: ConfigService(configDir: workspace))
+        let discovery = ProjectDiscoveryConfig(enabled: true, root: "~/projects", connection: "ssh", command: "ls -1")
+        for mark in ["", "\u{0301}"] {
+            let name = "repo'\(mark); : > escaped; #"
+            let root = workspace.appendingPathComponent("projects/\(name)")
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("alpha"), withIntermediateDirectories: true)
+            let profile = try XCTUnwrap(service.profilesFromDirectoryNames(
+                [name], discovery: discovery, defaults: SSHDefaults(host: "host", user: "user")
+            ).first)
+            let ssh = SSHChannelController(id: UUID(), profile: profile, instanceNumber: nil, terminal: MockTerminalProcess())
+            for command in [
+                ssh.buildSSHArgs(host: "host", user: "user", directory: root.path, command: profile.command)[2],
+                ssh.buildSSHArgs(host: "host", user: "user", directory: profile.directory, command: profile.command)[2],
+                ProjectDiscoveryService.remoteDirectoryListingCommand(root: profile.directory),
+            ] {
+                let output = try await ProjectDiscoveryService.listDirectories(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "cd \"$1\" || exit 1; HOME=$PWD; \(command)", "test", workspace.path], timeout: 2
+                )
+                XCTAssertEqual(output, ["alpha"], command)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("escaped").path), command)
+            }
+        }
+    }
+
     func testRemoteDirectoryListingCommandPreservesLeadingTildeHomeExpansion() async throws {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("holoscape remote home \(UUID().uuidString)", isDirectory: true)

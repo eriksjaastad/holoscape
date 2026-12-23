@@ -32,153 +32,150 @@ struct SessionProfile: Codable, Equatable, Sendable {
         return copy
     }
 
-    /// Bridge input is terminal text, so eligibility must come from a strict,
-    /// literal supported-agent launch rather than a display label or channel type.
+    /// Shell syntax operates on individual apostrophes, even inside a grapheme cluster.
+    static func singleQuotedShellWord(_ value: String) -> String {
+        let parts = value.unicodeScalars.split(separator: "'", omittingEmptySubsequences: false)
+        return "'" + parts.map(String.init).joined(separator: "'\\''") + "'"
+    }
+
+    /// Only remote commands and the launcher's generated shell payload are shell text.
+    /// Broker argv is already tokenized; never split or dequote it a second time.
     static func isBridgeEligibleSSHAgentCommand(_ command: String) -> Bool {
-        isBridgeEligibleAgentCommand(command, defaultCommand: nil)
+        guard let tokens = strictShellTokens(command) else { return false }
+        var words = tokens[...]
+        while let word = words.first, isEnvironmentAssignment(word) { words.removeFirst() }
+        if words.first == "exec" { words.removeFirst() }
+        guard let executable = words.popFirst() else { return false }
+        return isInteractiveAgent(executable, words)
     }
 
     static func isBridgeEligibleDirectAgentCommand(_ command: String) -> Bool {
-        isBridgeEligibleAgentCommand(command, defaultCommand: "claude")
+        let launch = AgentChannelController.launchInvocation(for: command)
+        return isBridgeEligibleAgentLaunch(command: launch.executable, arguments: launch.args)
     }
 
     static func isBridgeEligibleAgentLaunch(command: String, arguments: [String]) -> Bool {
-        guard !command.contains("\0"), !arguments.contains(where: { $0.contains("\0") }) else { return false }
-        let executable = URL(fileURLWithPath: command).lastPathComponent.lowercased()
-        if executable == "env" {
-            guard let invocation = bridgeAgentInvocation(from: ["env"] + arguments) else { return false }
-            return isBridgeEligibleAgentTokens(invocation.arguments, executable: invocation.executable)
+        guard !command.utf8.contains(0), !arguments.contains(where: { $0.utf8.contains(0) }) else { return false }
+        if let source = AgentChannelController.generatedCommand(executable: command, arguments: arguments) {
+            if command == "/bin/zsh", !arguments.isEmpty { return isBridgeEligibleSSHAgentCommand(source) }
+            // A one-word profile can bypass the shell. Reject malformed source
+            // there too, but still match the literal executable, not parsed tokens.
+            guard strictShellTokens(source) != nil else { return false }
         }
-        if ["zsh", "bash", "sh"].contains(executable),
-           arguments.count == 2,
-           arguments[0] == "-lc",
-           arguments[1].hasPrefix("exec ") {
-            return isBridgeEligibleAgentCommand(String(arguments[1].dropFirst(5)), defaultCommand: nil)
-        }
-        return isBridgeEligibleAgentTokens(arguments, executable: command)
+        return isInteractiveAgent(command, arguments[...])
     }
 
-    private static func isBridgeEligibleAgentCommand(_ command: String, defaultCommand: String?) -> Bool {
-        let trimmingCharacters = defaultCommand == nil
-            ? CharacterSet(charactersIn: " \t\n\r")
-            : CharacterSet.whitespacesAndNewlines
-        let trimmed = command.trimmingCharacters(in: trimmingCharacters)
-        let source = trimmed.isEmpty ? defaultCommand : trimmed
-        guard let source,
-              let tokens = strictShellTokens(source),
-              let invocation = bridgeAgentInvocation(from: tokens) else { return false }
-        return isBridgeEligibleAgentTokens(invocation.arguments, executable: invocation.executable)
+    private static func basename(_ word: String) -> String? {
+        let scalars = word.unicodeScalars
+        guard !word.isEmpty, scalars.first != "-", scalars.last != "/", !scalars.contains("=") else { return nil }
+        return scalars.split(separator: "/").last.map(String.init)
     }
 
-    private static func bridgeAgentInvocation(from tokens: [String]) -> (executable: String, arguments: [String])? {
-        var remaining = tokens
-        if remaining.first == "exec" { remaining.removeFirst() }
-        guard !remaining.isEmpty else { return nil }
-
-        while let first = remaining.first, isEnvironmentAssignment(first) {
-            remaining.removeFirst()
+    private static func isInteractiveAgent(_ executable: String, _ arguments: ArraySlice<String>) -> Bool {
+        var words = arguments
+        var name = basename(executable)
+        if name == "env" {
+            guard parseEnvironmentOptions(&words) else { return false }
+            while let word = words.first, isEnvironmentAssignment(word) { words.removeFirst() }
+            guard let program = words.popFirst() else { return false }
+            name = basename(program)
         }
-        if let first = remaining.first, containsASCIIEquals(first) {
-            return nil
+        switch name {
+        case "claude", "claude-code":
+            guard let args = claudeOptions.positionals(words) else { return false }
+            return !claudeNoninteractiveCommands.contains(args.first ?? "")
+        case "codex", "codex-cli":
+            guard let args = codexOptions.positionals(words) else { return false }
+            if args.first == "resume" || args.first == "fork" { return args.count <= 3 }
+            return args.count <= 1 && !codexNoninteractiveCommands.contains(args.first ?? "")
+        case "gemini":
+            guard let args = geminiOptions.positionals(words) else { return false }
+            return !["mcp", "extension", "extensions", "skills", "skill", "hooks", "hook", "help"].contains(args.first)
+        case "openclaw":
+            guard let args = openClawOptions.positionals(words), args.count <= 2 else { return false }
+            return ["tui", "terminal", "chat", "resume"].contains(args.first)
+        case "clawed", "clawed-cli":
+            return words.isEmpty || words.elementsEqual(["tui"])
+        case "ollama":
+            // A prompt after the model makes `run` a one-shot request.
+            guard let args = ollamaOptions.positionals(words) else { return false }
+            return args.count == 2 && args[0] == "run" && !args[1].isEmpty
+        default:
+            return false
         }
-
-        if let first = remaining.first,
-           URL(fileURLWithPath: first).lastPathComponent.lowercased() == "env" {
-            remaining.removeFirst()
-            guard parseEnvironmentOptions(&remaining) else { return nil }
-        }
-
-        guard let executable = remaining.first else { return nil }
-        return (executable, Array(remaining.dropFirst()))
     }
 
-    private static func parseEnvironmentOptions(_ remaining: inout [String]) -> Bool {
-        while let first = remaining.first {
-            if isEnvironmentAssignment(first) {
-                remaining.removeFirst()
-            } else if first.hasPrefix("--unset=") {
-                guard isEnvironmentName(String(first.dropFirst("--unset=".count))) else { return false }
-                remaining.removeFirst()
-            } else if containsASCIIEquals(first) {
-                return false
-            } else if first == "--" || first == "-i" || first == "--ignore-environment" {
-                remaining.removeFirst()
-            } else if first == "-u" || first == "--unset" {
-                guard remaining.count > 1, isEnvironmentName(remaining[1]) else { return false }
-                remaining.removeFirst(2)
-            } else if first.hasPrefix("-u"), first.count > 2 {
-                guard isEnvironmentName(String(first.dropFirst(2))) else { return false }
-                remaining.removeFirst()
-            } else if first.hasPrefix("-") {
-                return false
+    /// env stops parsing options at `--` or the first assignment/utility. A short
+    /// option taking an operand consumes the rest of its cluster or the next word.
+    private static func parseEnvironmentOptions(_ words: inout ArraySlice<String>) -> Bool {
+        while let word = words.first, word.unicodeScalars.first == "-" {
+            words.removeFirst()
+            if word == "--" || word == "-" { return true }
+            if word == "--ignore-environment" { continue }
+            let option: (name: String, value: String?)
+            if word.utf8.starts(with: "--".utf8) {
+                option = splitOption(word)
             } else {
-                break
+                let cluster = word.unicodeScalars.dropFirst().drop(while: { $0 == "i" })
+                guard let flag = cluster.first else { continue }
+                guard flag == "u" || flag == "C" || flag == "P" else { return false }
+                option = splitOption("-" + String(cluster))
             }
-        }
-        return !remaining.isEmpty
-    }
-
-    private static func isBridgeEligibleAgentTokens(_ arguments: [String], executable: String) -> Bool {
-        guard !executable.isEmpty,
-              !executable.hasSuffix("/"),
-              !executable.hasPrefix("-"),
-              !executable.contains("\0") else { return false }
-        let basename = URL(fileURLWithPath: executable).lastPathComponent.lowercased()
-        guard supportedBridgeAgentExecutables.contains(basename),
-              !arguments.contains(where: { $0.contains("\0") }) else { return false }
-
-        if basename.hasPrefix("claude") {
-            let lowered = arguments.map { $0.lowercased() }
-            let optionEnd = lowered.firstIndex(of: "--") ?? lowered.endIndex
-            if lowered[..<optionEnd].contains(where: { claudeNoninteractiveOptions.contains($0) }) {
-                return false
-            }
-            if let command = firstPositionalArgument(
-                in: arguments,
-                optionsWithValues: claudeOptionsWithValues
-            ), claudeNoninteractiveCommands.contains(command.lowercased()) {
-                return false
-            }
-        }
-        if basename.hasPrefix("codex") {
-            let lowered = arguments.map { $0.lowercased() }
-            let optionEnd = lowered.firstIndex(of: "--") ?? lowered.endIndex
-            if lowered[..<optionEnd].contains(where: { codexNoninteractiveOptions.contains($0) }) {
-                return false
-            }
-            if let command = firstPositionalArgument(
-                in: arguments,
-                optionsWithValues: codexOptionsWithValues
-            ), codexNoninteractiveCommands.contains(command.lowercased()) {
-                return false
-            }
+            guard ["-u", "--unset", "-C", "--chdir", "-P"].contains(option.name),
+                  let value = option.value ?? words.popFirst(), !value.isEmpty,
+                  value.unicodeScalars.first != "-" else { return false }
+            if ["-u", "--unset"].contains(option.name), !isEnvironmentName(value) { return false }
         }
         return true
     }
 
-    private static func firstPositionalArgument(
-        in arguments: [String],
-        optionsWithValues: Set<String>
-    ) -> String? {
-        var index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
-            if argument == "--" {
-                return arguments.dropFirst(index + 1).first
-            }
-            if argument.hasPrefix("-") && argument != "-" {
-                let option = argument.split(separator: "=", maxSplits: 1).first.map(String.init) ?? argument
-                if !argument.contains("="), optionsWithValues.contains(option) {
-                    guard index + 1 < arguments.count else { return nil }
-                    index += 2
-                } else {
-                    index += 1
-                }
-                continue
-            }
-            return argument
+    /// Split --long=value or -xvalue without swallowing a combining scalar.
+    private static func splitOption(_ word: String) -> (name: String, value: String?) {
+        let scalars = word.unicodeScalars
+        if word.utf8.starts(with: "--".utf8) {
+            let parts = scalars.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            return (String(parts[0]), parts.count == 2 ? String(parts[1]) : nil)
         }
-        return nil
+        let suffix = scalars.dropFirst(2)
+        return (String(scalars.prefix(2)), suffix.isEmpty ? nil : String(suffix))
+    }
+
+    /// Only known interactive options may consume operands. An unknown option's
+    /// arity could hide a subcommand, so never infer it from the following word.
+    private struct AgentOptions {
+        var flags: Set<String> = []
+        var required: Set<String> = []
+        var optional: Set<String> = []
+        var variadic: Set<String> = []
+
+        func positionals(_ input: ArraySlice<String>) -> [String]? {
+            var words = input
+            var result: [String] = []
+            while let word = words.popFirst() {
+                if word == "--" { return result + words }
+                guard word.unicodeScalars.first == "-" else {
+                    result.append(word)
+                    continue
+                }
+                if flags.contains(word) { continue }
+                let (name, value) = splitOption(word)
+                guard required.contains(name) || optional.contains(name) || variadic.contains(name) else { return nil }
+                // Claude's --add-dir=src ends the option, unlike --add-dir src ... .
+                if let value {
+                    guard !value.isEmpty else { return nil }
+                    continue
+                }
+                if let next = words.first, next.unicodeScalars.first != "-" {
+                    words.removeFirst()
+                } else if !optional.contains(name) {
+                    return nil
+                }
+                if variadic.contains(name) {
+                    while let next = words.first, next.unicodeScalars.first != "-" { words.removeFirst() }
+                }
+            }
+            return result
+        }
     }
 
     private static func strictShellTokens(_ command: String) -> [String]? {
@@ -193,6 +190,7 @@ struct SessionProfile: Codable, Equatable, Sendable {
             if scalar.value == 0 || scalar.value == 10 || scalar.value == 13 { return nil }
             let character = Character(String(scalar))
             if escaping {
+                if quote == .double, ![34, 36, 92, 96].contains(scalar.value) { token.append("\\") }
                 token.append(character)
                 tokenStarted = true
                 escaping = false
@@ -253,10 +251,6 @@ struct SessionProfile: Codable, Equatable, Sendable {
         return isEnvironmentName(String(String.UnicodeScalarView(scalars[..<equals])))
     }
 
-    private static func containsASCIIEquals(_ token: String) -> Bool {
-        token.unicodeScalars.contains { $0.value == 61 }
-    }
-
     private static func isEnvironmentName(_ name: String) -> Bool {
         let scalars = name.unicodeScalars
         guard let first = scalars.first,
@@ -271,42 +265,52 @@ struct SessionProfile: Codable, Equatable, Sendable {
         }
     }
 
-    /// Reject CLI modes that do not keep an interactive agent on terminal stdin;
-    /// option values are skipped so a value named like a subcommand stays eligible.
-    private static let claudeOptionsWithValues: Set<String> = [
-        "--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools",
-        "--append-system-prompt", "--autocompact", "--betas", "--cloud", "--debug", "-d",
-        "--debug-file", "--disallowedTools", "--disallowed-tools", "--effort", "--environment",
-        "--fallback-model", "--file", "--from-pr", "--input-format", "--json-schema",
-        "--max-budget-usd", "--mcp-config", "--model", "--name", "-n", "--output-format",
-        "--permission-mode", "--permission-prompts", "--plugin-dir", "--plugin-url",
-        "--prompt-suggestions", "--remote-control", "--remote-control-session-name-prefix",
-        "--resume", "-r", "--session-id", "--setting-sources", "--settings", "--system-prompt",
-        "--system-prompt-snapshot", "--teleport", "--tools", "--worktree", "-w",
-    ]
-    private static let claudeNoninteractiveOptions: Set<String> = [
-        "--background", "--bg", "--cloud", "--desktop", "--help", "-h", "--print", "-p",
-        "--version", "-v",
-    ]
+    private static let claudeOptions = AgentOptions(
+        flags: ["--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bare", "--brief", "--chrome",
+                "-c", "--continue", "--dangerously-skip-permissions", "--disable-slash-commands",
+                "--exclude-dynamic-system-prompt-sections", "--fork-session", "--ide", "--no-chrome",
+                "--restricted", "--safe-mode", "--strict-mcp-config", "--verbose"],
+        required: ["--agent", "--agents", "--append-system-prompt", "--autocompact", "--debug-file", "--effort",
+                   "--fallback-model", "--model", "--name", "-n", "--permission-mode", "--plugin-dir", "--plugin-url",
+                   "--remote-control-session-name-prefix", "--session-id", "--setting-sources", "--settings",
+                   "--system-prompt", "--system-prompt-snapshot"],
+        optional: ["--debug", "-d", "--from-pr", "--prompt-suggestions", "--remote-control", "--resume", "-r",
+                   "--teleport", "--worktree", "-w"],
+        variadic: ["--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools",
+                   "--disallowed-tools", "--file", "--mcp-config", "--tools"]
+    )
     private static let claudeNoninteractiveCommands: Set<String> = [
-        "accept-program", "agents", "auth", "auto-mode", "doctor", "gateway", "import", "install",
+        "accept-program", "agents", "auth", "auto-mode", "doctor", "gateway", "help", "import", "install",
         "logs", "mcp", "plugin", "plugins", "purge", "respawn", "rm", "setup-token", "stop", "kill",
         "ultrareview", "update", "upgrade",
     ]
-    private static let codexOptionsWithValues: Set<String> = [
-        "--config", "-c", "--remote", "--remote-auth-token-env", "--image", "-i", "--model", "-m",
-        "--local-provider", "--profile", "-p", "--sandbox", "-s", "--cd", "-C", "--add-dir",
-        "--ask-for-approval", "-a",
-    ]
-    private static let codexNoninteractiveOptions: Set<String> = ["--help", "-h", "--version", "-v"]
+    private static let codexOptions = AgentOptions(
+        flags: ["--strict-config", "--oss", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox",
+                "--dangerously-bypass-hook-trust", "--worktree", "--search", "--no-alt-screen", "--no-daemon",
+                "--last", "--all", "--full-auto"],
+        required: ["--config", "-c", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--image",
+                   "-i", "--model", "-m", "--local-provider", "--profile", "-p", "--sandbox", "-s", "--cd", "-C",
+                   "--add-dir", "--ask-for-approval", "-a"]
+    )
     private static let codexNoninteractiveCommands: Set<String> = [
         "agents", "exec", "e", "review", "login", "logout", "mcp", "plugin", "app-server",
         "remote-control", "app", "completion", "update", "doctor", "sandbox", "debug", "apply", "a",
         "queue", "archive", "delete", "migrate-rollouts", "unarchive", "cloud", "exec-server", "features",
         "help",
     ]
-
-    private static let supportedBridgeAgentExecutables: Set<String> = [
-        "claude", "claude-code", "codex", "codex-cli", "gemini", "clawed", "clawed-cli", "openclaw",
-    ]
+    private static let geminiOptions = AgentOptions(
+        flags: ["-d", "--debug", "-s", "--sandbox", "-y", "--yolo", "--screen-reader", "--raw-output",
+                "--accept-raw-output-risk"],
+        required: ["-m", "--model", "-i", "--prompt-interactive", "--approval-mode", "--policy", "-r", "--resume",
+                   "--allowed-mcp-server-names", "--allowed-tools", "-e", "--extensions", "--include-directories"]
+    )
+    private static let openClawOptions = AgentOptions(
+        flags: ["--dev", "--no-color", "--deliver", "--local"],
+        required: ["--profile", "--container", "--log-level", "--history-limit", "--message", "--password",
+                   "--session", "--thinking", "--timeout-ms", "--tls-fingerprint", "--token", "--url"]
+    )
+    private static let ollamaOptions = AgentOptions(
+        flags: ["--hidethinking", "--insecure", "--nowordwrap", "--think", "--verbose"],
+        required: ["--format", "--keepalive", "--voice"]
+    )
 }

@@ -236,7 +236,7 @@ class SSHChannelController: NSObject, ChannelController, LocalProcessTerminalVie
 
     /// Shell-escape a string for safe use in a remote command.
     func shellEscape(_ s: String) -> String {
-        return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        SessionProfile.singleQuotedShellWord(s)
     }
 
     /// Build a filtered environment for the SSH subprocess.

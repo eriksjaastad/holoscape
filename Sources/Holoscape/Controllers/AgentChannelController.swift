@@ -634,7 +634,26 @@ class AgentChannelController: NSObject, ChannelController, LocalProcessTerminalV
         }
     }
 
-    static func launchInvocation(for command: String) -> (executable: String, args: [String], execName: String) {
+    /// Only undo a launcher transformation if replay would reproduce every byte.
+    nonisolated static func generatedCommand(executable: String, arguments: [String]) -> String? {
+        let candidate: String
+        if arguments.isEmpty {
+            candidate = executable
+        } else if executable == "/usr/bin/env", arguments.count == 1 {
+            candidate = arguments[0]
+        } else if executable == "/bin/zsh", arguments.count == 2, arguments[0] == "-lc",
+                  arguments[1].utf8.starts(with: "exec ".utf8) {
+            candidate = String(decoding: arguments[1].utf8.dropFirst("exec ".utf8.count), as: UTF8.self)
+        } else {
+            return nil
+        }
+        let generated = launchInvocation(for: candidate)
+        guard generated.executable.utf8.elementsEqual(executable.utf8),
+              generated.args.elementsEqual(arguments, by: { $0.utf8.elementsEqual($1.utf8) }) else { return nil }
+        return candidate
+    }
+
+    nonisolated static func launchInvocation(for command: String) -> (executable: String, args: [String], execName: String) {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return ("/usr/bin/env", ["claude"], "claude")

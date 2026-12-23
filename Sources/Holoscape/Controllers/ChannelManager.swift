@@ -820,31 +820,14 @@ class ChannelManager {
 
     private func restoredCommand(for record: BrokerSessionRecord) -> String? {
         guard record.channelType == .agentDirect || record.channelType == .agentAPI else { return nil }
-        if record.command == "/usr/bin/env", record.arguments.count == 1 {
-            return record.arguments[0]
+        if let original = AgentChannelController.generatedCommand(executable: record.command, arguments: record.arguments) {
+            return original
         }
-        if record.arguments.isEmpty {
-            return record.command
-        }
-        if ["/bin/zsh", "/bin/bash", "/bin/sh"].contains(record.command),
-           record.arguments.count == 2,
-           record.arguments[0] == "-lc",
-           record.arguments[1].hasPrefix("exec ") {
-            let innerCommand = String(record.arguments[1].dropFirst(5))
-            let generated = AgentChannelController.launchInvocation(for: innerCommand)
-            if generated.executable == record.command, generated.args == record.arguments {
-                return innerCommand
-            }
-        }
-        return ([record.command] + record.arguments).map(shellEscaped).joined(separator: " ")
-    }
-
-    private func shellEscaped(_ token: String) -> String {
-        if token.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-           !token.contains("'") {
-            return token
-        }
-        return "'\(token.replacingOccurrences(of: "'", with: "'\\''"))'"
+        // Unmatched argv is literal data, not a shell program. Preserve empty words too.
+        return ([record.command] + record.arguments).map { word in
+            if word.wholeMatch(of: #/[a-zA-Z0-9_./-]+/#) != nil { return word }
+            return SessionProfile.singleQuotedShellWord(word)
+        }.joined(separator: " ")
     }
 
     /// Load API key from environment variable or fallback to agent-chat.env file.

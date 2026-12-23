@@ -190,13 +190,9 @@ class ProjectDiscoveryService {
             return "\"${HOME}\""
         }
         if path.hasPrefix("~/") {
-            return "\"${HOME}\"\(singleQuotedShellWord(String(path.dropFirst())))"
+            return "\"${HOME}\"\(SessionProfile.singleQuotedShellWord(String(path.dropFirst())))"
         }
-        return singleQuotedShellWord(path)
-    }
-
-    private nonisolated static func singleQuotedShellWord(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+        return SessionProfile.singleQuotedShellWord(path)
     }
 
     typealias ProcessOutputReader = @Sendable (FileHandle, Int) throws -> Data?
