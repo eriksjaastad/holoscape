@@ -188,6 +188,7 @@ final class BridgeChannelTests: XCTestCase {
         for command in ["codex --profile sandbox", "codex --profile=sandbox", "codex -psandbox",
                         "codex --enable shell_tool resume --last", "codex --disable=shell_tool",
                         "codex --disable shell_tool --enable=shell_tool", "codex -p sandbox",
+                        "codex resume --all --include-non-interactive", "codex -- review", "codex -- exec",
                         "claude --name=mcp", "claude --resume mcp", "claude --add-dir src mcp --continue",
                         "claude --allowed-tools Read mcp --resume", "claude --model sonnet --continue",
                         "claude --add-dir=mcp --continue", "claude --name '$HOME'", "claude --name \\$HOME"] {
@@ -223,7 +224,9 @@ final class BridgeChannelTests: XCTestCase {
     @MainActor
     func testBridgeRequiresInteractiveEntryPointsForOtherAgents() {
         for command in ["gemini -i test", "gemini --prompt-interactive=test", "openclaw tui",
-                        "openclaw --profile gateway tui --local", "ollama run llama3.2", "clawed", "clawed-cli"] {
+                        "openclaw --profile gateway tui --local", "openclaw resume --handoff payload",
+                        "ollama run llama3.2", "ollama --think=false run llama3.2",
+                        "ollama --think=high run llama3.2", "clawed", "clawed-cli"] {
             assertBridgeDelivery(command, eligible: true)
         }
         for command in ["gemini -p test", "gemini --prompt test", "gemini --prompt=test", "gemini --acp",

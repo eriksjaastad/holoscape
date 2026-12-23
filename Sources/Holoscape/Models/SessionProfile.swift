@@ -82,23 +82,25 @@ struct SessionProfile: Codable, Equatable, Sendable {
         }
         switch name {
         case "claude", "claude-code":
-            guard let args = claudeOptions.positionals(words) else { return false }
-            return !claudeNoninteractiveCommands.contains(args.first ?? "")
+            guard let parsed = claudeOptions.parse(words) else { return false }
+            return parsed.afterTerminator || !claudeNoninteractiveCommands.contains(parsed.positionals.first ?? "")
         case "codex", "codex-cli":
-            guard let args = codexOptions.positionals(words) else { return false }
+            guard let parsed = codexOptions.parse(words) else { return false }
+            if parsed.afterTerminator { return true }
+            let args = parsed.positionals
             if args.first == "resume" || args.first == "fork" { return args.count <= 3 }
             return args.count <= 1 && !codexNoninteractiveCommands.contains(args.first ?? "")
         case "gemini":
-            guard let args = geminiOptions.positionals(words) else { return false }
+            guard let args = geminiOptions.parse(words)?.positionals else { return false }
             return !["mcp", "extension", "extensions", "skills", "skill", "hooks", "hook", "help"].contains(args.first)
         case "openclaw":
-            guard let args = openClawOptions.positionals(words), args.count <= 2 else { return false }
+            guard let args = openClawOptions.parse(words)?.positionals, args.count <= 2 else { return false }
             return ["tui", "terminal", "chat", "resume"].contains(args.first)
         case "clawed", "clawed-cli":
             return words.isEmpty || words.elementsEqual(["tui"])
         case "ollama":
             // A prompt after the model makes `run` a one-shot request.
-            guard let args = ollamaOptions.positionals(words) else { return false }
+            guard let args = ollamaOptions.parse(words)?.positionals else { return false }
             return args.count == 2 && args[0] == "run" && !args[1].isEmpty
         default:
             return false
@@ -144,21 +146,28 @@ struct SessionProfile: Codable, Equatable, Sendable {
     /// arity could hide a subcommand, so never infer it from the following word.
     private struct AgentOptions {
         var flags: Set<String> = []
+        var flagsWithAttachedValues: Set<String> = []
         var required: Set<String> = []
         var optional: Set<String> = []
         var variadic: Set<String> = []
 
-        func positionals(_ input: ArraySlice<String>) -> [String]? {
+        struct Parsed {
+            var positionals: [String]
+            var afterTerminator: Bool
+        }
+
+        func parse(_ input: ArraySlice<String>) -> Parsed? {
             var words = input
             var result: [String] = []
             while let word = words.popFirst() {
-                if word == "--" { return result + words }
+                if word == "--" { return Parsed(positionals: result + words, afterTerminator: true) }
                 guard word.unicodeScalars.first == "-" else {
                     result.append(word)
                     continue
                 }
                 if flags.contains(word) { continue }
                 let (name, value) = splitOption(word)
+                if flagsWithAttachedValues.contains(name), let value, !value.isEmpty { continue }
                 guard required.contains(name) || optional.contains(name) || variadic.contains(name) else { return nil }
                 // Claude's --add-dir=src ends the option, unlike --add-dir src ... .
                 if let value {
@@ -174,7 +183,7 @@ struct SessionProfile: Codable, Equatable, Sendable {
                     while let next = words.first, next.unicodeScalars.first != "-" { words.removeFirst() }
                 }
             }
-            return result
+            return Parsed(positionals: result, afterTerminator: false)
         }
     }
 
@@ -287,7 +296,7 @@ struct SessionProfile: Codable, Equatable, Sendable {
     private static let codexOptions = AgentOptions(
         flags: ["--strict-config", "--oss", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox",
                 "--dangerously-bypass-hook-trust", "--worktree", "--search", "--no-alt-screen", "--no-daemon",
-                "--last", "--all", "--full-auto"],
+                "--last", "--all", "--include-non-interactive", "--full-auto"],
         required: ["--config", "-c", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--image",
                    "-i", "--model", "-m", "--local-provider", "--profile", "-p", "--sandbox", "-s", "--cd", "-C",
                    "--add-dir", "--ask-for-approval", "-a"]
@@ -307,10 +316,11 @@ struct SessionProfile: Codable, Equatable, Sendable {
     private static let openClawOptions = AgentOptions(
         flags: ["--dev", "--no-color", "--deliver", "--local"],
         required: ["--profile", "--container", "--log-level", "--history-limit", "--message", "--password",
-                   "--session", "--thinking", "--timeout-ms", "--tls-fingerprint", "--token", "--url"]
+                   "--session", "--thinking", "--timeout-ms", "--tls-fingerprint", "--token", "--url", "--handoff"]
     )
     private static let ollamaOptions = AgentOptions(
         flags: ["--hidethinking", "--insecure", "--nowordwrap", "--think", "--verbose"],
+        flagsWithAttachedValues: ["--think"],
         required: ["--format", "--keepalive", "--voice"]
     )
 }
