@@ -175,6 +175,54 @@ final class BridgeChannelTests: XCTestCase {
     }
 
     @MainActor
+    func testBridgeRejectsShellExpansionAcrossTerminalAgentChannels() {
+        for type in [ChannelType.ssh, .agentDirect, .agentAPI] {
+            let channelManager = ChannelManager(configService: ConfigService())
+            let terminal = MockTerminalProcess()
+            let command = "env -u {TEST,/usr/bin/printf,-s} claude"
+            let channel: any ChannelController
+            switch type {
+            case .ssh:
+                let profile = SessionProfile(
+                    label: "Remote agent", connection: .ssh, command: command,
+                    directory: "~", host: "mini.local", user: "erik"
+                )
+                channel = channelManager.createChannel(type: type, role: profile.label, workingDirectory: nil) {
+                    id, _, _, instanceNumber, _ in
+                    SSHChannelController(
+                        id: id, profile: profile, instanceNumber: instanceNumber, terminal: terminal
+                    )
+                }
+            case .agentDirect, .agentAPI:
+                channel = channelManager.createChannel(type: type, role: type.rawValue, workingDirectory: nil) {
+                    id, _, label, instanceNumber, _ in
+                    AgentChannelController(
+                        id: id,
+                        authType: type == .agentAPI ? .apiKey("test-key") : .oauth,
+                        workingDirectory: nil,
+                        userLabel: label,
+                        instanceNumber: instanceNumber,
+                        command: command,
+                        terminal: terminal
+                    )
+                }
+            case .shell, .groupChat, .mcp, .bridge:
+                XCTFail("Unsupported test channel type: \(type)")
+                continue
+            }
+            channel.activate()
+            let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+            var result: Bool?
+
+            bridge.submitInput("status") { result = $0 }
+
+            XCTAssertEqual(result, false, type.rawValue)
+            XCTAssertTrue(terminal.sentBytes.isEmpty, type.rawValue)
+            XCTAssertEqual(bridge.commandHistory.count, 0, type.rawValue)
+        }
+    }
+
+    @MainActor
     func testBridgeRejectsLocalShellMisclassifiedAsDirectAgent() {
         let channelManager = ChannelManager(configService: ConfigService())
         let terminal = MockTerminalProcess()
@@ -237,6 +285,7 @@ final class BridgeChannelTests: XCTestCase {
                 )
             }
         }
+        let disconnectedTerminal = MockTerminalProcess()
         let disconnected = channelManager.createChannel(
             type: .agentDirect,
             role: "Disconnected",
@@ -244,7 +293,7 @@ final class BridgeChannelTests: XCTestCase {
         ) { id, _, label, instanceNumber, _ in
             AgentChannelController(
                 id: id, authType: .oauth, workingDirectory: nil, userLabel: label,
-                instanceNumber: instanceNumber, command: "claude", terminal: MockTerminalProcess()
+                instanceNumber: instanceNumber, command: "claude", terminal: disconnectedTerminal
             )
         }
         direct.activate()
@@ -260,6 +309,29 @@ final class BridgeChannelTests: XCTestCase {
         XCTAssertEqual(apiTerminal.sentBytes, [Array("status\n".utf8)])
         XCTAssertEqual(mcp.sentInputs, ["status"])
         XCTAssertEqual(disconnected.state, .disconnected)
+        XCTAssertTrue(disconnectedTerminal.sentBytes.isEmpty)
+    }
+
+    @MainActor
+    func testBridgeWithOnlyDisconnectedAgentReportsNoRecipients() {
+        let channelManager = ChannelManager(configService: ConfigService())
+        let terminal = MockTerminalProcess()
+        _ = channelManager.createChannel(type: .agentDirect, role: "Disconnected", workingDirectory: nil) {
+            id, _, label, instanceNumber, _ in
+            AgentChannelController(
+                id: id, authType: .oauth, workingDirectory: nil, userLabel: label,
+                instanceNumber: instanceNumber, command: "claude", terminal: terminal
+            )
+        }
+        let bridge = BridgeChannelController(id: UUID(), channelManager: channelManager, instanceNumber: nil)
+        var result: Bool?
+
+        bridge.submitInput("status") { result = $0 }
+
+        XCTAssertEqual(result, false)
+        XCTAssertTrue(terminal.sentBytes.isEmpty)
+        XCTAssertEqual(bridge.commandHistory.count, 0)
+        XCTAssertTrue(bridge.lastLines(10).joined(separator: "\n").contains("No active agent channels"))
     }
 
     func testSSHBridgeEligibilityRequiresASafeInteractiveAgentLaunch() {
@@ -267,7 +339,9 @@ final class BridgeChannelTests: XCTestCase {
             "claude", "/opt/homebrew/bin/claude", "~/bin/claude", "claude --resume",
             "exec claude", "env claude", "env ROLE=test claude --continue",
             "env -u ANTHROPIC_API_KEY claude --resume", "env -- /opt/homebrew/bin/claude",
-            "'~/bin/claude' --resume", "./node_modules/.bin/claude --resume", "codex resume",
+            "env -uTEST claude", "env --unset=TEST claude", "ROLE=test claude",
+            "'~/bin/claude' --resume", "./node_modules/.bin/claude --resume", "bin/claude",
+            "claude --name mcp", "claude --resume mcp", "codex --profile sandbox", "codex resume",
         ]
         let rejected = [
             "", "/bin/zsh", "bash", "claude mcp serve", "claude --print status",
@@ -277,7 +351,9 @@ final class BridgeChannelTests: XCTestCase {
             "/bin/sh\0/claude", "\"/bin/sh\" -l", "${SHELL:-/bin/sh} -l",
             "env /tmp/NAME=/bin/claude /bin/sh -i", "codex sandbox /bin/sh",
             "codex -- sandbox /bin/sh", "claude --model sonnet mcp serve",
-            "claude --model sonnet --print status",
+            "claude --model sonnet --print status", "codex app-server",
+            "env -u {TEST,/usr/bin/printf,-s} claude",
+            "env /tmp/VAR=\u{0301}/opt/claude /usr/bin/printf ok",
         ]
 
         for command in accepted {

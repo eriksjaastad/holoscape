@@ -1036,6 +1036,54 @@ final class AppDelegateRestoredShellTests: XCTestCase {
             "Restored broker-backed agent tabs must replay the documented daily-driver scrollback tail, not the old audit-only 64 KiB cap"
         )
         XCTAssertEqual(controller.state, .active)
+        XCTAssertTrue(controller.isBridgeDeliveryEligible)
+    }
+
+    func testRestoredAgentUsesBrokerLaunchIdentityForBridgeEligibility() throws {
+        let coordinator = RecordingBrokerSessionCoordinator()
+        let channelID = UUID(uuidString: "00000000-0000-0000-0000-000000008199")!
+        let brokerSessionID = BrokerSessionID(rawValue: "app-restored-shell-shaped-agent-session")
+        coordinator.reattachableSessionRecords = [
+            BrokerSessionRecord(
+                id: brokerSessionID,
+                channelType: .agentDirect,
+                label: "Misclassified Agent",
+                command: "/bin/sh",
+                arguments: [],
+                workingDirectory: "/tmp/app-restored-shell-shaped-agent",
+                environmentProfile: .agentOAuth,
+                lifecycle: .detached,
+                exitCode: nil,
+                createdAt: Date(timeIntervalSince1970: 10),
+                updatedAt: Date(timeIntervalSince1970: 11),
+                lastAttachedChannelID: nil
+            )
+        ]
+        let tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppDelegateRestoredAgentEligibilityTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDirectory) }
+        let manager = ChannelManager(
+            configService: ConfigService(configDir: tempDirectory),
+            brokerBackedShellCoordinator: coordinator
+        )
+        let appDelegate = AppDelegate()
+        appDelegate.channelManagerRef = manager
+        let metadata = ChannelMetadata(
+            id: channelID,
+            type: .agentDirect,
+            role: "Saved Agent Label",
+            workingDirectory: "/tmp/app-restored-shell-shaped-agent",
+            command: "claude",
+            brokerSessionID: brokerSessionID
+        )
+
+        let controller = try XCTUnwrap(appDelegate.createChannelFromMetadata(metadata) as? AgentChannelController)
+        controller.activate()
+
+        XCTAssertEqual(controller.state, .active)
+        XCTAssertFalse(controller.isBridgeDeliveryEligible)
     }
 
     func testRestoreChannelReappliesPersistedAgentAttentionStateAfterActivation() throws {

@@ -830,7 +830,11 @@ class ChannelManager {
            record.arguments.count == 2,
            record.arguments[0] == "-lc",
            record.arguments[1].hasPrefix("exec ") {
-            return String(record.arguments[1].dropFirst(5))
+            let innerCommand = String(record.arguments[1].dropFirst(5))
+            let generated = AgentChannelController.launchInvocation(for: innerCommand)
+            if generated.executable == record.command, generated.args == record.arguments {
+                return innerCommand
+            }
         }
         return ([record.command] + record.arguments).map(shellEscaped).joined(separator: " ")
     }
