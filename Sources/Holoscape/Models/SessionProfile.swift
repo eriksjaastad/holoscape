@@ -86,7 +86,7 @@ struct SessionProfile: Codable, Equatable, Sendable {
             return parsed.afterTerminator || !claudeNoninteractiveCommands.contains(parsed.positionals.first ?? "")
         case "codex", "codex-cli":
             guard let parsed = codexOptions.parse(words) else { return false }
-            if parsed.afterTerminator { return true }
+            if parsed.afterTerminator { return parsed.positionals.count <= 1 }
             let args = parsed.positionals
             if args.first == "resume" || args.first == "fork" { return args.count <= 3 }
             return args.count <= 1 && !codexNoninteractiveCommands.contains(args.first ?? "")
