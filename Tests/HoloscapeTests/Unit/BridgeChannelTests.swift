@@ -189,16 +189,20 @@ final class BridgeChannelTests: XCTestCase {
                         "codex --enable shell_tool resume --last", "codex --disable=shell_tool",
                         "codex --disable shell_tool --enable=shell_tool", "codex -p sandbox",
                         "codex resume --all --include-non-interactive", "codex -- review", "codex -- exec",
+                        "codex resume abc -- hello", "codex fork --last -- hello",
+                        "codex -i one.png two.png three.png", "codex --image one.png two.png --no-alt-screen resume --last",
                         "claude --name=mcp", "claude --resume mcp", "claude --add-dir src mcp --continue",
                         "claude --allowed-tools Read mcp --resume", "claude --model sonnet --continue",
-                        "claude --add-dir=mcp --continue", "claude --name '$HOME'", "claude --name \\$HOME"] {
+                        "claude --add-dir=mcp --continue", "claude --tools=", "claude --name '$HOME'", "claude --name \\$HOME"] {
             assertBridgeDelivery(command, eligible: true)
         }
         for command in ["codex --enable shell_tool sandbox /bin/sh", "codex --disable shell_tool sandbox /bin/sh",
                         "codex --enable=shell_tool sandbox /bin/sh", "codex --disable=shell_tool sandbox",
                         "codex -psandbox exec test", "codex --enable shell_tool exec", "codex --profile=sandbox review",
+                        "codex exec --", "codex e --", "codex -- sandbox /bin/sh",
+                        "codex --image=one.png exec", "codex -i one.png --no-alt-screen exec",
                         "codex --unknown value sandbox /bin/sh", "codex --enable", "claude --add-dir",
-                        "claude --add-dir src --continue mcp serve", "claude --add-dir=src mcp serve",
+                        "claude mcp serve --", "claude --add-dir src --continue mcp serve", "claude --add-dir=src mcp serve",
                         "claude --allowed-tools=Read mcp serve", "claude mcp serve", "claude -ptext"] {
             assertBridgeDelivery(command, eligible: false)
         }
@@ -209,7 +213,8 @@ final class BridgeChannelTests: XCTestCase {
         for command in ["env -C / claude", "env -P /opt/homebrew/bin claude", "env -iuTEST /opt/homebrew/bin/claude",
                         "env - /opt/homebrew/bin/claude", "ROLE=test exec claude", "env -iC/ -P/bin ./bin/claude",
                         "env -- ROLE=test claude", "env -uTEST claude", "env --unset=TEST bin/claude",
-                        "env --chdir=/ claude", "env --chdir / --unset TEST claude", "exec env -i -u TEST claude"] {
+                        "env --chdir=/ claude", "env --chdir / --unset TEST claude", "env -v claude",
+                        "exec env -i -u TEST claude"] {
             assertBridgeDelivery(command, eligible: true)
         }
         for command in ["env -- -i claude", "env ROLE=test -i claude", "env -C claude", "env -P '' claude",
@@ -224,13 +229,15 @@ final class BridgeChannelTests: XCTestCase {
     @MainActor
     func testBridgeRequiresInteractiveEntryPointsForOtherAgents() {
         for command in ["gemini -i test", "gemini --prompt-interactive=test", "openclaw tui",
-                        "openclaw --profile gateway tui --local", "openclaw resume --handoff payload",
+                        "gemini --sandbox=false -i test", "openclaw tui", "openclaw attach",
+                        "openclaw attach --session main", "openclaw --profile gateway tui --local", "openclaw resume --handoff payload",
                         "ollama run llama3.2", "ollama --think=false run llama3.2",
-                        "ollama --think=high run llama3.2", "clawed", "clawed-cli"] {
+                        "ollama --think=high run llama3.2", "ollama run llama3.2 --verbose=false", "clawed", "clawed-cli"] {
             assertBridgeDelivery(command, eligible: true)
         }
         for command in ["gemini -p test", "gemini --prompt test", "gemini --prompt=test", "gemini --acp",
                         "gemini --experimental-acp", "gemini mcp list", "openclaw gateway run", "openclaw status",
+                        "openclaw attach --print-config", "openclaw attach --executable /bin/sh",
                         "ollama serve", "ollama list", "ollama run", "ollama run llama3.2 hello"] {
             assertBridgeDelivery(command, eligible: false)
         }
