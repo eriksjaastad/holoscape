@@ -456,8 +456,21 @@ class ChannelManager {
 
     /// Return all active agent channels (for bridge broadcasting).
     func agentChannels() -> [any ChannelController] {
-        let agentTypes: Set<ChannelType> = [.agentDirect, .agentAPI, .ssh, .mcp]
-        return allChannels().filter { agentTypes.contains($0.channelType) && $0.state == .active }
+        allChannels().filter { channel in
+            guard channel.state == .active else { return false }
+            switch channel.channelType {
+            case .agentDirect, .agentAPI:
+                guard let agent = channel as? AgentChannelController else { return false }
+                return agent.isBridgeDeliveryEligible
+            case .mcp:
+                return true
+            case .ssh:
+                guard let ssh = channel as? SSHChannelController else { return false }
+                return SessionProfile.isBridgeEligibleSSHAgentCommand(ssh.profile.command)
+            case .shell, .groupChat, .bridge:
+                return false
+            }
+        }
     }
 
     /// Move an unread channel's tab to the leftmost/topmost position.
@@ -807,21 +820,14 @@ class ChannelManager {
 
     private func restoredCommand(for record: BrokerSessionRecord) -> String? {
         guard record.channelType == .agentDirect || record.channelType == .agentAPI else { return nil }
-        if record.command == "/usr/bin/env", record.arguments.count == 1 {
-            return record.arguments[0]
+        if let original = AgentChannelController.generatedCommand(executable: record.command, arguments: record.arguments) {
+            return original
         }
-        if record.arguments.isEmpty {
-            return record.command
-        }
-        return ([record.command] + record.arguments).map(shellEscaped).joined(separator: " ")
-    }
-
-    private func shellEscaped(_ token: String) -> String {
-        if token.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-           !token.contains("'") {
-            return token
-        }
-        return "'\(token.replacingOccurrences(of: "'", with: "'\\''"))'"
+        // Unmatched argv is literal data, not a shell program. Preserve empty words too.
+        return ([record.command] + record.arguments).map { word in
+            if word.wholeMatch(of: #/[a-zA-Z0-9_./-]+/#) != nil { return word }
+            return SessionProfile.singleQuotedShellWord(word)
+        }.joined(separator: " ")
     }
 
     /// Load API key from environment variable or fallback to agent-chat.env file.

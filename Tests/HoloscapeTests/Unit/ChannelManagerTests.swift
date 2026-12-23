@@ -1422,6 +1422,123 @@ final class ChannelManagerTests: XCTestCase {
         XCTAssertEqual(savedChannels[1].command, "codex")
     }
 
+    func testUnmatchedAgentRecoveryOnlyUnwrapsTheGeneratedLaunchWrapper() throws {
+        let tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ChannelManagerRecoveredAgentCommandTests-")
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDirectory) }
+        let coordinator = RecordingBrokerSessionCoordinator()
+        coordinator.reattachableSessionRecords = [
+            BrokerSessionRecord(
+                id: BrokerSessionID(rawValue: "recovered-bash-wrapper"),
+                channelType: .agentDirect,
+                label: "Bash Agent",
+                command: "/bin/bash",
+                arguments: ["-lc", "exec claude --resume"],
+                workingDirectory: "/tmp/bash-agent",
+                environmentProfile: .agentOAuth,
+                lifecycle: .running,
+                exitCode: nil,
+                createdAt: Date(timeIntervalSince1970: 1),
+                updatedAt: Date(timeIntervalSince1970: 2),
+                lastAttachedChannelID: nil
+            ),
+            BrokerSessionRecord(
+                id: BrokerSessionID(rawValue: "recovered-generated-zsh-wrapper"),
+                channelType: .agentDirect,
+                label: "Generated Agent",
+                command: "/bin/zsh",
+                arguments: ["-lc", "exec claude --resume"],
+                workingDirectory: "/tmp/generated-agent",
+                environmentProfile: .agentOAuth,
+                lifecycle: .running,
+                exitCode: nil,
+                createdAt: Date(timeIntervalSince1970: 3),
+                updatedAt: Date(timeIntervalSince1970: 4),
+                lastAttachedChannelID: nil
+            ),
+        ]
+        let manager = ChannelManager(
+            configService: ConfigService(configDir: tempDirectory),
+            brokerBackedShellCoordinator: coordinator
+        )
+        var recoveredCommands: [String] = []
+
+        let restoredCount = manager.restoreUnmatchedBrokerBackedSessions { metadata in
+            recoveredCommands.append(metadata.command ?? "")
+            return MockChannelController(
+                id: metadata.id,
+                type: metadata.type,
+                label: metadata.role,
+                instanceNumber: metadata.instanceNumber,
+                state: .active
+            )
+        }
+
+        XCTAssertEqual(restoredCount, 2)
+        XCTAssertEqual(recoveredCommands, [
+            "/bin/bash -lc 'exec claude --resume'",
+            "claude --resume",
+        ])
+    }
+
+    func testUnmatchedAgentRecoveryAndDuplicationPreserveLiteralWords() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let fixtures: [(String, [String], String, Bool)] = [
+            ("/usr/bin/env", ["claude --resume"], "/usr/bin/env 'claude --resume'", false),
+            ("/usr/bin/env", [""], "/usr/bin/env ''", false),
+            ("/opt/claude --resume", [], "'/opt/claude --resume'", false),
+            ("/usr/bin/env", ["/bin/sh", "", "a'\u{301}b", "$HOME"], "/usr/bin/env /bin/sh '' 'a'\\''\u{301}b' '$HOME'", false),
+            ("/usr/bin/env", ["claude"], "claude", true),
+            ("/bin/zsh", ["-lc", "exec claude --resume"], "claude --resume", true),
+            ("/bin/zsh", ["-lc", "exec \u{301}bin/claude --resume"], "\u{301}bin/claude --resume", true),
+        ]
+        let coordinator = RecordingBrokerSessionCoordinator()
+        coordinator.reattachableSessionRecords = fixtures.enumerated().map { index, fixture in
+            BrokerSessionRecord(
+                id: BrokerSessionID(rawValue: "literal-\(index)"), channelType: .agentDirect, label: "Agent",
+                command: fixture.0, arguments: fixture.1, workingDirectory: directory.path,
+                environmentProfile: .agentOAuth, lifecycle: .running, exitCode: nil,
+                createdAt: Date(), updatedAt: Date(), lastAttachedChannelID: nil
+            )
+        }
+        let manager = ChannelManager(configService: ConfigService(configDir: directory), brokerBackedShellCoordinator: coordinator)
+        var ids: [UUID] = []
+        let count = manager.restoreUnmatchedBrokerBackedSessions { metadata in
+            ids.append(metadata.id)
+            return AgentChannelController(
+                id: metadata.id, authType: .oauth, workingDirectory: directory, userLabel: metadata.role,
+                instanceNumber: metadata.instanceNumber, command: metadata.command ?? "", terminal: MockTerminalProcess()
+            )
+        }
+        XCTAssertEqual(count, fixtures.count)
+        for (id, (executable, args, expected, eligible)) in zip(ids, fixtures) {
+            let copy = try XCTUnwrap(manager.duplicateChannel(id: id) as? AgentChannelController)
+            let command = copy.persistedCommand
+            XCTAssertEqual(copy.isBridgeDeliveryEligible, eligible, command)
+            XCTAssertEqual(Array(command.utf8), Array(expected.utf8), expected)
+            guard command.utf8.elementsEqual(expected.utf8) else { continue }
+            let launch = AgentChannelController.launchInvocation(for: command)
+            XCTAssertEqual(SessionProfile.isBridgeEligibleAgentLaunch(command: launch.executable, arguments: launch.args), eligible)
+            if eligible {
+                XCTAssertEqual(launch.executable, executable)
+                XCTAssertEqual(launch.args, args)
+            } else {
+                // Inspect only the known fixture words; never run the recovered program.
+                XCTAssertEqual(launch.args, ["-lc", "exec \(expected)"])
+                let output = try await ProjectDiscoveryService.listDirectories(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "printf '%s\\0' \(command)"], timeout: 2
+                )
+                let expectedWords = ([executable] + args).joined(separator: "\0") + "\0"
+                XCTAssertEqual(output.map { Array($0.utf8) }, [Array(expectedWords.utf8)])
+            }
+        }
+    }
+
     func testPartialUnmatchedBrokerRestorePreservesSkippedSurvivorForNextLaunch() throws {
         let tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ChannelManagerPartialUnmatchedRestoreTests-")

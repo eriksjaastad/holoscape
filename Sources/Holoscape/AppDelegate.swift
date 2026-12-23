@@ -589,7 +589,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
                 existingBrokerSessionID: brokerIdentity.existing,
                 pendingExitedOutputRetirement: metadata.pendingExitedOutputRetirement,
                 restoredStaleBrokerSessionID: brokerIdentity.stale,
-                coordinator: channelManagerRef?.brokerBackedTerminalCoordinator
+                coordinator: channelManagerRef?.brokerBackedTerminalCoordinator,
+                bridgeDeliveryEligible: brokerSession.map {
+                    SessionProfile.isBridgeEligibleAgentLaunch(command: $0.command, arguments: $0.arguments)
+                }
             )
             return controller
         case .agentAPI:
@@ -617,6 +620,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
                 pendingExitedOutputRetirement: metadata.pendingExitedOutputRetirement,
                 restoredStaleBrokerSessionID: brokerIdentity.stale,
                 coordinator: channelManagerRef?.brokerBackedTerminalCoordinator,
+                bridgeDeliveryEligible: brokerSession.map {
+                    SessionProfile.isBridgeEligibleAgentLaunch(command: $0.command, arguments: $0.arguments)
+                },
                 apiAuthTypeResolver: agentAPIAuthTypeResolver
             )
             // agentAPI intentionally does not auto-activate — the restore
@@ -665,6 +671,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
         pendingExitedOutputRetirement: BrokerExitedOutputRetirement? = nil,
         restoredStaleBrokerSessionID: BrokerSessionID?,
         coordinator: (any BrokerSessionCoordinating)?,
+        bridgeDeliveryEligible: Bool? = nil,
         apiAuthTypeResolver: @escaping () throws -> AgentAuthType = {
             try AgentAPIKeyResolver().authType()
         }
@@ -677,6 +684,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, AppearanceSettingsDelegate {
             instanceNumber: metadata.instanceNumber,
             useRawLabel: metadata.useRawLabel ?? true,
             command: metadata.command ?? "claude",
+            bridgeDeliveryEligible: bridgeDeliveryEligible,
             existingBrokerSessionID: existingBrokerSessionID,
             pendingExitedOutputRetirement: pendingExitedOutputRetirement,
             restoredStaleBrokerSessionID: restoredStaleBrokerSessionID,
